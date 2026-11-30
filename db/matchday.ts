@@ -29,6 +29,7 @@ import {
   resolveFormato,
   sameSide,
   sideOfRow,
+  signupCapError,
   snapshotForMatchday,
   sportFamily,
   sportFormatError,
@@ -449,12 +450,17 @@ export async function setMatchFormat(supabase: Client, matchdayId: string, own: 
  * sin cerrar a la vez): `matchdays_one_live` (0016) ya scopea por
  * `discipline_id`, así que dos llamadas a disciplinas distintas no compiten
  * entre sí.
+ *
+ * `signupCap` (odd/tasks/convocatorias.md): con número, la fecha es "por
+ * link" y los del plantel se anotan solos hasta ese cupo; sin él (o `null`),
+ * es "a mano", como siempre. El modo se elige acá y no cambia después.
  */
 export async function createMatchday(
   supabase: Client,
   seasonId: string,
   playedOn: string,
   disciplineId?: string,
+  signupCap?: number | null,
 ): Promise<string> {
   // Omitir `disciplineId` no es ambiguo con UNA
   // disciplina — es la única respuesta posible, y sigue resolviendo por
@@ -503,6 +509,10 @@ export async function createMatchday(
     supabase,
     resolvedDisciplineId as DisciplineId,
   )
+  if (signupCap != null) {
+    const capError = signupCapError(signupCap, pairSize)
+    if (capError !== null) throw new EdgeError(capError)
+  }
 
   const { data: last, error: lastError } = await supabase
     .from('matchdays')
@@ -524,6 +534,7 @@ export async function createMatchday(
       pair_size: pairSize,
       allows_draw: allowsDraw,
       formato: formatoDefault as unknown as Json,
+      signup_cap: signupCap ?? null,
     })
     .select('id')
     .single()
@@ -538,7 +549,52 @@ export async function createMatchday(
   return data.id
 }
 
-/** Tilda viene / no viene. Sólo con la fecha en armado. */
+/**
+ * Cambia el cupo de una fecha por link. Sólo en armado, sólo si ya era por
+ * link (el modo no cambia: para pasar a mano se borra la fecha y se abre de
+ * nuevo) y nunca por debajo de los que ya se anotaron.
+ */
+export async function setSignupCap(supabase: Client, matchdayId: string, cap: number): Promise<void> {
+  const matchday = await requireMatchday(supabase, matchdayId)
+  if (matchday.signup_cap === null) {
+    throw new EdgeError('Esta fecha se arma a mano: no tiene cupo.')
+  }
+  if (matchday.status !== 'DRAFT') {
+    throw new EdgeError('El cupo sólo se cambia con la fecha en armado.')
+  }
+  const capError = signupCapError(cap, matchday.pair_size as SideSize)
+  if (capError !== null) throw new EdgeError(capError)
+
+  // ponytail: se cuenta y después se escribe, sin lock. Si alguien se anota
+  // en el medio, la fecha queda con uno más que el cupo ("11 de 10"): no rompe
+  // nada, sólo nadie más puede anotarse. Si molesta, pasarlo a una función
+  // que bloquee la fila de la fecha como `set_my_attendance` (0129).
+  const { count: signed, error: countError } = await supabase
+    .from('attendances')
+    .select('id', { count: 'exact', head: true })
+    .eq('matchday_id', matchdayId)
+    .eq('status', 'PLAYING')
+  if (countError) throw new EdgeError(`No se pudo leer el presentismo: ${countError.message}`)
+  if ((signed ?? 0) > cap) throw new EdgeError(`Ya hay ${signed} anotados.`)
+
+  // `count: 'exact'` por lo mismo que `setMatchdayDate`: a quien no organiza,
+  // RLS le actualiza cero filas sin error.
+  const { error, count } = await supabase
+    .from('matchdays')
+    .update({ signup_cap: cap }, { count: 'exact' })
+    .eq('id', matchdayId)
+  if (error !== null) throw new EdgeError(`No se pudo cambiar el cupo: ${error.message}`)
+  if (count === 0) {
+    throw new EdgeError('No se pudo cambiar el cupo: sólo puede hacerlo quien organiza.')
+  }
+}
+
+/**
+ * Tilda viene / no viene. Sólo con la fecha en armado.
+ *
+ * No mira el cupo de una fecha por link: el admin sigue tocando la lista a
+ * mano aunque esté completa (odd/tasks/convocatorias.md).
+ */
 export async function setAttendance(
   supabase: Client,
   matchdayId: string,
@@ -601,12 +657,16 @@ export async function setMyAttendance(
  * Idempotente, y se llama al principio de cada acción del armado. Nunca al
  * renderizar: un Server Component que escribe al dibujarse es un GET con
  * efectos.
+ *
+ * En una fecha por link (`signup_cap` no nulo) no hace nada: ahí sin fila es
+ * "no viene", y sembrar llenaría la fecha sola apenas el admin toca algo.
  */
 export async function seedAttendances(supabase: Client, matchdayId: string): Promise<void> {
   const matchday = await requireMatchday(supabase, matchdayId)
   if (matchday.status !== 'DRAFT') {
     throw new EdgeError('El presentismo sólo se toca con la fecha en armado.')
   }
+  if (matchday.signup_cap !== null) return
 
   const { data: squad, error: squadError } = await supabase
     .from('discipline_entries')

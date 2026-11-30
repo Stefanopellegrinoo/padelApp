@@ -82,6 +82,11 @@ export type { Duo } from './side'
 export type { DisciplineSeed } from './config'
 export { validateConfig, defaultConfig, disciplineProfile, effectiveMatchFormat, fichaSeed, pointsCountError, pointsErrors } from './config'
 
+//── El cupo de una fecha por link (odd/tasks/convocatorias.md) ──────────────
+// Lo valida `createMatchday`/`setSignupCap` (db/matchday.ts) y el stepper de
+// "Abrir fecha" con la misma función, para que digan lo mismo.
+export { MAX_SIGNUP_CAP, signupCapError } from './signup'
+
 // ── Building a matchday ──────────────────────────────────────────────────────
 // `buildSides` (PR16, design PUNTO 5) is the Side-native entry point: with
 // `sideSize=2` it is `buildPairs`, que desde PR19 ya devuelve `Side[]` solo.

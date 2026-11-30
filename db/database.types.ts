@@ -716,6 +716,7 @@ export type Database = {
           pair_size: number
           played_on: string | null
           season_id: string
+          signup_cap: number | null
           status: string
         }
         Insert: {
@@ -730,6 +731,7 @@ export type Database = {
           pair_size?: number
           played_on?: string | null
           season_id: string
+          signup_cap?: number | null
           status?: string
         }
         Update: {
@@ -744,6 +746,7 @@ export type Database = {
           pair_size?: number
           played_on?: string | null
           season_id?: string
+          signup_cap?: number | null
           status?: string
         }
         Relationships: [

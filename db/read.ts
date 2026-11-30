@@ -226,6 +226,12 @@ export interface MatchdaySummary {
    * torneo. Se lee con `effectiveMatchFormat` (§7), nunca suelto.
    */
   matchFormat: MatchFormatOwn | null
+  /**
+   * `matchdays.signup_cap` (0128): con número, la fecha es "por link" y éste
+   * es el cupo; `null`, es "a mano". Opcional sólo para los fixtures que arman
+   * un `MatchdaySummary` a mano: las lecturas de acá siempre lo traen.
+   */
+  signupCap?: number | null
 }
 
 export interface MatchdayDetail {
@@ -282,7 +288,11 @@ interface MatchdayRow {
   allows_draw: boolean
   formato: unknown
   match_format: unknown
+  signup_cap: number | null
 }
+
+const MATCHDAY_SUMMARY_COLUMNS =
+  'id, number, kind, status, played_on, discipline_id, allows_draw, formato, match_format, signup_cap'
 
 /** `null` for an anonymous or logged-out caller — never throws, so a stranger's read still resolves to "nothing theirs" instead of blowing up. */
 async function currentUserId(supabase: Client): Promise<string | null> {
@@ -350,6 +360,7 @@ function toMatchdaySummary(row: MatchdayRow): MatchdaySummary {
     formato: row.formato as unknown as MatchdayFormatSetting,
     // Misma confianza honesta: `matchdays_match_format_shape` (0096/0098).
     matchFormat: row.match_format as MatchFormatOwn | null,
+    signupCap: row.signup_cap,
   }
 }
 
@@ -829,7 +840,7 @@ export async function matchdaysOf(supabase: Client, seasonId: string): Promise<M
   if (disciplineId === null) return []
   const { data, error } = await supabase
     .from('matchdays')
-    .select('id, number, kind, status, played_on, discipline_id, allows_draw, formato, match_format')
+    .select(MATCHDAY_SUMMARY_COLUMNS)
     .eq('discipline_id', disciplineId)
     .order('number', { ascending: true })
   if (error) throw new EdgeError(`No se pudieron leer las fechas: ${error.message}`)
@@ -860,7 +871,7 @@ export async function matchdaysOf(supabase: Client, seasonId: string): Promise<M
 export async function seasonMatchdaysOf(supabase: Client, seasonId: string): Promise<MatchdaySummary[]> {
   const { data, error } = await supabase
     .from('matchdays')
-    .select('id, number, kind, status, played_on, discipline_id, allows_draw, formato, match_format')
+    .select(MATCHDAY_SUMMARY_COLUMNS)
     .eq('season_id', seasonId)
     .order('number', { ascending: true })
   if (error) throw new EdgeError(`No se pudieron leer las fechas: ${error.message}`)
@@ -1023,7 +1034,7 @@ export async function matchdayDetail(supabase: Client, matchdayId: string): Prom
   const [matchdayResult, { sides, matches }, guestIds] = await Promise.all([
     supabase
       .from('matchdays')
-      .select('id, number, kind, status, played_on, discipline_id, allows_draw, formato, match_format')
+      .select(MATCHDAY_SUMMARY_COLUMNS)
       .eq('id', matchdayId)
       .maybeSingle(),
     pairsAndMatchesOf(supabase, matchdayId),

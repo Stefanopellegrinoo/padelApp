@@ -203,6 +203,9 @@ linkeado.
 
 ## Las dos variables, y por qué son sólo dos
 
+(Más las tres del aviso al celular, opcionales: ver *Convocatorias y el aviso
+al celular*.)
+
 ```
 NEXT_PUBLIC_SUPABASE_URL=https://<tu-proyecto-ref>.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=<tu-anon-key>
@@ -216,6 +219,37 @@ al bundle.
 
 La anon key es pública por diseño — va al navegador. Lo que protege los datos es
 RLS, no el secreto de esa clave.
+
+---
+
+## Convocatorias y el aviso al celular
+
+`odd/tasks/convocatorias.md`. Antes de publicar el código, aplicar en
+producción las migraciones nuevas con el procedimiento de *Las migraciones que
+vengan* (backup, `--dry-run`, push):
+
+- `0128`-`0129`: el cupo de una fecha por link (`matchdays.signup_cap`) y
+  `set_my_attendance` con el cupo.
+- `0130`-`0132`: el aviso de fecha completa (`push_subscriptions`,
+  `matchdays.full_notified_at` y `take_full_notice`).
+
+El aviso necesita tres variables más en Vercel (Production). Se generan una
+sola vez con `npx web-push generate-vapid-keys`; si se cambian, los
+dispositivos ya suscriptos dejan de recibir hasta que se vuelvan a activar.
+
+```
+NEXT_PUBLIC_VAPID_PUBLIC_KEY=<la clave pública>
+VAPID_PRIVATE_KEY=<la clave privada>
+VAPID_SUBJECT=mailto:<un mail tuyo>
+```
+
+`NEXT_PUBLIC_VAPID_PUBLIC_KEY` entra en el build: después de cargarla hay que
+redeployar. Sin las tres, la app anda igual: el botón "Avisame cuando se
+llene" no aparece, no sale ningún aviso y queda el cartel de "Completa". La
+privada, como la `service_role`, no va nunca a una variable `NEXT_PUBLIC_`.
+
+**En iPhone sólo anda con la app agregada a la pantalla de inicio**: Safari
+suelto no ofrece notificaciones, y el botón no aparece.
 
 ---
 

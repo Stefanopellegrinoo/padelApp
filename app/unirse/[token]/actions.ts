@@ -2,6 +2,7 @@
 
 import { redirect } from 'next/navigation'
 import { setMyAttendance } from '@/db/matchday'
+import { notifyIfFull } from '@/db/push'
 import { matchdayPathOf, seasonHeaderOrNull, seasonMatchdaysOf } from '@/db/read'
 import { serverClient } from '@/db/server'
 
@@ -39,8 +40,12 @@ export async function claimSeat(form: FormData): Promise<void> {
       .catch(() => null)
     if (path !== null) {
       // Anotarse puede no salir (completa, o no juega este deporte): igual cae
-      // en la fecha, y la tarjeta de ahí dice por qué.
-      await setMyAttendance(supabase, fecha, 'PLAYING').catch(() => {})
+      // en la fecha, y la tarjeta de ahí dice por qué. Si salió y con esto se
+      // llenó, avisa al organizador; el aviso no tira.
+      await setMyAttendance(supabase, fecha, 'PLAYING').then(
+        () => notifyIfFull(supabase, fecha),
+        () => {},
+      )
       redirect(path)
     }
   }

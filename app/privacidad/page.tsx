@@ -17,7 +17,7 @@ export const metadata: Metadata = { title: 'Política de privacidad · Padel Lig
 export default function PrivacidadPage() {
   return (
     <main className="mx-auto flex min-h-dvh w-full max-w-lg flex-col bg-bg pb-[calc(40px+env(safe-area-inset-bottom))] text-text">
-      <Hero back={{ href: '/' }} title="Política de privacidad" subtitle="Actualizada el 27 de noviembre de 2026" />
+      <Hero back={{ href: '/' }} title="Política de privacidad" subtitle="Actualizada el 30 de noviembre de 2026" />
 
       <div className="flex max-w-[36em] flex-col gap-7 px-4 pt-6">
         <Seccion titulo="Qué datos guardamos">
@@ -25,6 +25,10 @@ export default function PrivacidadPage() {
           <li>Tu nombre, como lo ven los demás en los torneos.</li>
           <li>Los torneos, fechas, parejas y resultados que cargan vos y tu grupo.</li>
           <li>Tus amistades y los partidos casuales que cargás con ellas.</li>
+          <li>
+            Si activás los avisos al celular, la dirección de notificaciones de tu navegador, para mandártelos. Se borra
+            si borrás tu cuenta.
+          </li>
         </Seccion>
 
         <Seccion titulo="Para qué">

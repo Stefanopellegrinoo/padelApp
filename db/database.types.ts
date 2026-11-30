@@ -709,6 +709,7 @@ export type Database = {
           closed_at: string | null
           discipline_id: string
           formato: Json
+          full_notified_at: string | null
           id: string
           kind: string
           match_format: Json | null
@@ -724,6 +725,7 @@ export type Database = {
           closed_at?: string | null
           discipline_id: string
           formato?: Json
+          full_notified_at?: string | null
           id?: string
           kind?: string
           match_format?: Json | null
@@ -739,6 +741,7 @@ export type Database = {
           closed_at?: string | null
           discipline_id?: string
           formato?: Json
+          full_notified_at?: string | null
           id?: string
           kind?: string
           match_format?: Json | null
@@ -968,6 +971,33 @@ export type Database = {
           id?: string
           user_id?: string | null
           username?: string | null
+        }
+        Relationships: []
+      }
+      push_subscriptions: {
+        Row: {
+          auth: string
+          created_at: string
+          endpoint: string
+          id: string
+          p256dh: string
+          user_id: string
+        }
+        Insert: {
+          auth: string
+          created_at?: string
+          endpoint: string
+          id?: string
+          p256dh: string
+          user_id?: string
+        }
+        Update: {
+          auth?: string
+          created_at?: string
+          endpoint?: string
+          id?: string
+          p256dh?: string
+          user_id?: string
         }
         Relationships: []
       }
@@ -1244,6 +1274,19 @@ export type Database = {
       shift_seeds_up: {
         Args: { p_discipline: string; p_from: number }
         Returns: undefined
+      }
+      take_full_notice: {
+        Args: { p_matchday: string }
+        Returns: {
+          auth: string
+          discipline_id: string
+          endpoint: string
+          matchday_number: number
+          p256dh: string
+          season_id: string
+          season_name: string
+          signup_cap: number
+        }[]
       }
       transfer_season_admin: {
         Args: { p_entry: string; p_season: string }

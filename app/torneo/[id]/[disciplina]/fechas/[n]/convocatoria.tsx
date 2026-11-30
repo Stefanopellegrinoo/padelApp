@@ -5,6 +5,7 @@ import { MAX_SIGNUP_CAP, minSquadFor, type SideSize } from '@/core'
 import { button } from '@/app/ui/button'
 import { Stepper } from '@/app/stepper'
 import { changeSignupCap } from './actions'
+import { Avisame } from './avisame'
 
 export interface ConvocatoriaProps {
   seasonId: string
@@ -90,6 +91,7 @@ export function Convocatoria({ seasonId, matchdayId, matchdayNumber, sport, side
       <button type="button" onClick={share} className={button('primary', { full: true })}>
         {copied ? 'Copiado ✓' : 'Compartir link para anotarse'}
       </button>
+      <Avisame />
       <div className="flex items-center justify-between gap-3">
         <span className="text-[17px] font-bold">Cupo</span>
         <div role="group" aria-label="Cupo" aria-busy={pending}>

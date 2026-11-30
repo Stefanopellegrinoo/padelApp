@@ -34,6 +34,7 @@ import {
   syncGuestSeat,
   unlockPair,
 } from '@/db/matchday'
+import { notifyIfFull, savePushSubscription } from '@/db/push'
 import { pairLocksOf } from '@/db/read'
 import { serverClient } from '@/db/server'
 
@@ -118,11 +119,15 @@ export async function changeSignupCap(
  * `inDraft`: ése siembra asistencias con permisos de admin, y acá quien toca
  * es cualquiera del plantel. El cupo lo cuida `set_my_attendance`: "La fecha
  * está completa." vuelve como error.
+ *
+ * Si con esta anotación se llenó, avisa al organizador (`notifyIfFull`, T4).
+ * El aviso no tira: la anotación queda aunque el envío falle.
  */
 export async function setMySignup(seasonId: string, matchdayId: string, playing: boolean): Promise<WriteResult> {
   try {
     const supabase = await serverClient()
     await setMyAttendance(supabase, matchdayId, playing ? 'PLAYING' : 'ABSENT')
+    if (playing) await notifyIfFull(supabase, matchdayId)
   } catch (error) {
     if (error instanceof EdgeError) return { ok: false, error: error.message }
     throw error
@@ -132,6 +137,17 @@ export async function setMySignup(seasonId: string, matchdayId: string, playing:
   revalidatePath(`/torneo/${seasonId}`, 'layout')
   revalidatePath('/torneos')
   return { ok: true }
+}
+
+/** "Avisame cuando se llene": guarda este dispositivo para el aviso de fecha completa. */
+export async function subscribeToFullNotice(subscription: unknown): Promise<WriteResult> {
+  try {
+    await savePushSubscription(await serverClient(), subscription)
+    return { ok: true }
+  } catch (error) {
+    if (error instanceof EdgeError) return { ok: false, error: error.message }
+    throw error
+  }
 }
 
 /**

@@ -11,6 +11,8 @@ import { Convocatoria } from './convocatoria'
 
 const changeSignupCap = vi.fn(async (..._args: unknown[]) => ({ ok: true }) as { ok: true } | { ok: false; error: string })
 vi.mock('./actions', () => ({ changeSignupCap: (...args: unknown[]) => changeSignupCap(...args) }))
+// "Avisame cuando se llene" tiene su propio test (`avisame.dom.unit.test.ts`); acá sólo que está.
+vi.mock('./avisame', () => ({ Avisame: () => createElement('i', { 'data-avisame': '' }) }))
 
 let host: HTMLDivElement
 let root: Root
@@ -54,6 +56,11 @@ describe('Convocatoria', () => {
     expect(host.textContent).toContain('7 de 10')
     expect(host.querySelectorAll('[aria-hidden="true"] i')).toHaveLength(10)
     expect(host.textContent).not.toContain('Completa')
+  })
+
+  it('trae el botón del aviso al celular', () => {
+    render(7)
+    expect(host.querySelector('[data-avisame]')).not.toBeNull()
   })
 
   it('al llegar al cupo dice "Completa"', () => {

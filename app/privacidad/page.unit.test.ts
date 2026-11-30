@@ -40,6 +40,15 @@ describe('/privacidad', () => {
     )
   })
 
+  // odd/tasks/convocatorias.md, T4: el aviso al celular guarda la dirección de notificaciones.
+  it('si activás los avisos, guarda la dirección de notificaciones, y se va con la cuenta', () => {
+    const page = pantalla()
+    const datos = [...page.querySelectorAll('section')].find((s) => s.querySelector('h2')?.textContent === 'Qué datos guardamos')!
+    expect(datos.textContent).toContain(
+      'Si activás los avisos al celular, la dirección de notificaciones de tu navegador, para mandártelos. Se borra si borrás tu cuenta.',
+    )
+  })
+
   // odd/tasks/amigos-faciles.md, T8, S8: el buscador por @usuario y cómo salir de él.
   it('te encuentran por tu @usuario, ven sólo tu nombre y tu @usuario, y lo podés apagar', () => {
     expect(pantalla().textContent).toContain(

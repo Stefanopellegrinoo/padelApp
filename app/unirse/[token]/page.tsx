@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
-import { myEntryId } from '@/db/read'
+import { matchdayPathOf, myEntryId, seasonHeaderOrNull, seasonMatchdaysOf } from '@/db/read'
 import { serverClient } from '@/db/server'
 import { button } from '@/app/ui/button'
 import { Hero } from '@/app/ui/hero'
@@ -8,19 +8,23 @@ import { Picker } from './picker'
 
 interface PageProps {
   params: Promise<{ token: string }>
-  searchParams: Promise<{ selected?: string; error?: string }>
+  /** `fecha`: el link para anotarse a una fecha (odd/tasks/convocatorias.md). */
+  searchParams: Promise<{ selected?: string; error?: string; fecha?: string }>
 }
 
 export default async function UnirsePage({ params, searchParams }: PageProps) {
   const { token } = await params
-  const { selected, error: claimError } = await searchParams
+  const { selected, error: claimError, fecha } = await searchParams
   const supabase = await serverClient()
 
   const {
     data: { user },
   } = await supabase.auth.getUser()
   if (user === null) {
-    redirect(`/registro?next=/unirse/${token}`)
+    // Vuelve al mismo link, con la fecha: el registro, el login, Google y el
+    // @usuario pasan `next` de mano en mano sin tocarlo.
+    const self = fecha === undefined ? `/unirse/${token}` : `/unirse/${token}?fecha=${encodeURIComponent(fecha)}`
+    redirect(`/registro?next=${encodeURIComponent(self)}`)
   }
 
   const { data: seats, error } = await supabase.rpc('season_invite', { p_token: token })
@@ -52,9 +56,18 @@ export default async function UnirsePage({ params, searchParams }: PageProps) {
   // llegar.
   //
   // Al torneo, NO a la landing: el link se pega una vez en el grupo y se toca
-  // muchas, así que todo el que ya reclamó vuelve a caer acá.
+  // muchas, así que todo el que ya reclamó vuelve a caer acá. Con `?fecha=`,
+  // a esa fecha, si es de este torneo: ahí está "Me anoto".
   if ((await myEntryId(supabase, first.season_id)) !== null) {
-    redirect(`/torneo/${first.season_id}`)
+    let path: string | null = null
+    if (fecha !== undefined) {
+      const [header, matchdays] = await Promise.all([
+        seasonHeaderOrNull(supabase, first.season_id),
+        seasonMatchdaysOf(supabase, first.season_id),
+      ])
+      path = matchdayPathOf(header, matchdays, fecha)
+    }
+    redirect(path ?? `/torneo/${first.season_id}`)
   }
 
   const selectedSeat = seats.find((seat) => seat.entry_id === selected && !seat.claimed) ?? null
@@ -80,6 +93,7 @@ export default async function UnirsePage({ params, searchParams }: PageProps) {
         initialSelected={selectedSeat?.entry_id ?? null}
         claimError={claimError}
         adminName={first.admin_name}
+        fecha={fecha}
       />
     </main>
   )

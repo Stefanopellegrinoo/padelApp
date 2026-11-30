@@ -33,6 +33,7 @@ import { Cuenta } from './cuenta'
 import { CargarPartido } from './inicio/cargar-partido'
 import {
   diaFecha,
+  faltanLugaresTexto,
   faltanTexto,
   fechasVivas,
   hrefFecha,
@@ -129,10 +130,13 @@ async function cardFor(supabase: Client, header: SeasonHeader): Promise<SeasonCa
  * `isUnplayedThirdPlace`). Armándose: cuántos del plantel están confirmados
  * — sin fila de asistencia es "viene", como en el armado (`fechas/[n]/page.tsx`)
  * — y que las parejas todavía no se sortearon, que es lo que dice `DRAFT`.
+ * Por link (odd/tasks/convocatorias.md): cuántos se anotaron del cupo, y
+ * ahí sin fila es "no viene".
  */
 type EstadoFecha =
   | { kind: 'OPEN'; faltan: number; cargados: number }
   | { kind: 'DRAFT'; confirmados: number; plantel: number }
+  | { kind: 'ANOTADOS'; anotados: number; cupo: number }
 
 async function estadoDe(supabase: Client, fecha: FechaViva): Promise<EstadoFecha> {
   if (fecha.status === 'OPEN') {
@@ -145,6 +149,13 @@ async function estadoDe(supabase: Client, fecha: FechaViva): Promise<EstadoFecha
     attendancesOf(supabase, fecha.id),
   ])
   const plantel = entries.filter((entry) => entry.kind === 'SQUAD')
+  if (fecha.signupCap !== null) {
+    return {
+      kind: 'ANOTADOS',
+      anotados: plantel.filter((entry) => attendances.get(entry.id) === 'PLAYING').length,
+      cupo: fecha.signupCap,
+    }
+  }
   return {
     kind: 'DRAFT',
     confirmados: plantel.filter((entry) => attendances.get(entry.id) !== 'ABSENT').length,
@@ -355,7 +366,9 @@ function HeroFecha({ fecha, estado }: { fecha: FechaViva; estado: EstadoFecha })
   const pips =
     estado.kind === 'OPEN'
       ? { llenos: estado.cargados, total: estado.cargados + estado.faltan }
-      : { llenos: estado.confirmados, total: estado.plantel }
+      : estado.kind === 'ANOTADOS'
+        ? { llenos: estado.anotados, total: estado.cupo }
+        : { llenos: estado.confirmados, total: estado.plantel }
   return (
     <Hero
       sport={fecha.sport}
@@ -394,6 +407,14 @@ function HeroFecha({ fecha, estado }: { fecha: FechaViva; estado: EstadoFecha })
               <span className="block text-on-block-soft">
                 {estado.cargados} de {estado.cargados + estado.faltan} cargados
               </span>
+            </p>
+          ) : estado.kind === 'ANOTADOS' ? (
+            <p className="text-[15px] leading-snug">
+              <b className="font-bold">
+                {estado.anotados} de {estado.cupo}
+              </b>{' '}
+              anotados
+              <span className="block text-on-block-soft">{faltanLugaresTexto(estado.anotados, estado.cupo)}</span>
             </p>
           ) : (
             <p className="text-[15px] leading-snug">

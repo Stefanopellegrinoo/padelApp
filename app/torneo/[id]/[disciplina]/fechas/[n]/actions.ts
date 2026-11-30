@@ -29,6 +29,7 @@ import {
   setMatchdayDate,
   setMatchdayFormat,
   setMatchFormat,
+  setMyAttendance,
   setSignupCap,
   syncGuestSeat,
   unlockPair,
@@ -110,6 +111,27 @@ export async function changeSignupCap(
   cap: number,
 ): Promise<WriteResult> {
   return inDraft(seasonId, matchdayId, matchdayNumber, (supabase) => setSignupCap(supabase, matchdayId, cap))
+}
+
+/**
+ * El jugador se anota (o se baja) solo en una fecha por link. No pasa por
+ * `inDraft`: ése siembra asistencias con permisos de admin, y acá quien toca
+ * es cualquiera del plantel. El cupo lo cuida `set_my_attendance`: "La fecha
+ * está completa." vuelve como error.
+ */
+export async function setMySignup(seasonId: string, matchdayId: string, playing: boolean): Promise<WriteResult> {
+  try {
+    const supabase = await serverClient()
+    await setMyAttendance(supabase, matchdayId, playing ? 'PLAYING' : 'ABSENT')
+  } catch (error) {
+    if (error instanceof EdgeError) return { ok: false, error: error.message }
+    throw error
+  }
+
+  // La fecha, la lista de fechas e Inicio muestran cuántos van.
+  revalidatePath(`/torneo/${seasonId}`, 'layout')
+  revalidatePath('/torneos')
+  return { ok: true }
 }
 
 /**

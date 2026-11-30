@@ -29,6 +29,8 @@ export interface FechaViva {
    * (`fechas/[n]/page.tsx`). La que manda de verdad es `match_sets_write`.
    */
   puedeCargar: boolean
+  /** `matchdays.signup_cap`: el cupo de una fecha por link, `null` la de a mano. */
+  signupCap: number | null
 }
 
 /** Las fechas sin cerrar de un torneo, de todos sus deportes. */
@@ -51,6 +53,7 @@ export function fechasVivas(header: SeasonHeader, matchdays: readonly MatchdaySu
             status: matchday.status,
             playedOn: matchday.playedOn,
             puedeCargar: header.isAdmin || header.playersCanScore,
+            signupCap: matchday.signupCap ?? null,
           },
         ],
   )
@@ -143,6 +146,13 @@ export function diaFecha(playedOn: string | null): string | null {
 export function faltanTexto(n: number): string {
   if (n === 0) return 'Todos cargados'
   return n === 1 ? 'Falta 1 partido' : `Faltan ${n} partidos`
+}
+
+/** Cuántos lugares quedan en una fecha por link. Si el admin tildó de más, sigue "Completa". */
+export function faltanLugaresTexto(anotados: number, cupo: number): string {
+  const n = cupo - anotados
+  if (n <= 0) return 'Completa'
+  return n === 1 ? 'Falta 1' : `Faltan ${n}`
 }
 
 /**

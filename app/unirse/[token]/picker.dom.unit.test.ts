@@ -31,7 +31,7 @@ const seat = (entry_id: string, display_name: string, claimed = false) => ({
   admin_name: 'Ana',
 })
 
-function render(initialSelected: string | null = null) {
+function render(initialSelected: string | null = null, fecha?: string) {
   act(() =>
     root.render(
       createElement(Picker, {
@@ -40,6 +40,7 @@ function render(initialSelected: string | null = null) {
         initialSelected,
         claimError: undefined,
         adminName: 'Ana',
+        fecha,
       }),
     ),
   )
@@ -78,4 +79,16 @@ it('un asiento tomado no se elige y dice que ya entró', () => {
 it('vuelve de un error con el asiento que había elegido', () => {
   render('e1')
   expect(boton('Nico Arias').getAttribute('aria-pressed')).toBe('true')
+})
+
+it('con fecha: dice que quedás anotado y el formulario la lleva', () => {
+  render('e1', 'm5')
+  expect(host.textContent).toContain('Elegí tu nombre y quedás anotado en la fecha.')
+  expect((host.querySelector('input[name="fecha"]') as HTMLInputElement).value).toBe('m5')
+})
+
+it('sin fecha: ni la línea ni el campo', () => {
+  render('e1')
+  expect(host.textContent).not.toContain('quedás anotado')
+  expect(host.querySelector('input[name="fecha"]')).toBeNull()
 })

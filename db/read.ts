@@ -11,7 +11,7 @@
  * theirs, and that only holds if the query actually runs as the caller.
  */
 import { notFound } from 'next/navigation'
-import { seasonStatusOf, sideOfRow } from '@/core'
+import { disciplineSlugs, seasonStatusOf, sideOfRow } from '@/core'
 import type {
   Award,
   DisciplineId,
@@ -876,6 +876,23 @@ export async function seasonMatchdaysOf(supabase: Client, seasonId: string): Pro
     .order('number', { ascending: true })
   if (error) throw new EdgeError(`No se pudieron leer las fechas: ${error.message}`)
   return (data ?? []).map(toMatchdaySummary)
+}
+
+/**
+ * La ruta de la fecha `matchdayId` (`/torneo/<id>/<disciplina>/fechas/<n>`), o
+ * `null` si no es una fecha de ESTA temporada. Es la única validación del
+ * `?fecha=` del link para anotarse (`/unirse/<token>`): llega de la URL, así
+ * que sólo sirve si aparece entre las fechas que la temporada ya leyó.
+ */
+export function matchdayPathOf(
+  header: Pick<SeasonHeader, 'id' | 'disciplines'> | null,
+  matchdays: readonly MatchdaySummary[],
+  matchdayId: string,
+): string | null {
+  const matchday = matchdays.find((candidate) => candidate.id === matchdayId)
+  if (header === null || matchday === undefined) return null
+  const slug = disciplineSlugs(header.disciplines).get(matchday.disciplineId)
+  return slug === undefined ? null : `/torneo/${header.id}/${slug}/fechas/${matchday.number}`
 }
 
 /**

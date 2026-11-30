@@ -70,6 +70,7 @@ import { CierreFecha, Rayitas, type ParteVM } from './carga'
 import { marcadorDeTarjeta } from './carga-state'
 import { ArmadoPinos, CargaDePinos, TablaDePinos } from './pinos'
 import type { ConvocatoriaProps } from './convocatoria'
+import { Anotarse } from './anotarse'
 import { tablaDePinos, type JugadorPinosVM } from './pinos-state'
 import { DiaDeLaFecha } from './dia'
 import { Llave, type LlaveMatchVM } from './llave'
@@ -157,8 +158,15 @@ export default async function FechaDetailPage({ params }: PageProps) {
   const isMine = (side: Side) => me !== null && includes(side, me)
 
   // El estado, y el día como dato al lado ("En juego, jueves 5 de marzo").
+  // Por link (convocatorias), el armado lo ve todo el plantel: se están anotando.
   const kicker = [
-    matchday.status === 'DRAFT' ? 'Armando, sólo vos la ves' : matchday.status === 'OPEN' ? 'En juego' : 'Cerrada',
+    matchday.status === 'DRAFT'
+      ? (matchday.signupCap ?? null) !== null
+        ? 'Anotándose'
+        : 'Armando, sólo vos la ves'
+      : matchday.status === 'OPEN'
+        ? 'En juego'
+        : 'Cerrada',
     ...(matchday.playedOn !== null && matchday.status !== 'DRAFT' ? [matchdayFull(matchday.playedOn)] : []),
   ].join(', ')
 
@@ -241,6 +249,23 @@ export default async function FechaDetailPage({ params }: PageProps) {
     if (signupCap === null) return undefined
     const token = await seasonInviteToken(supabase, seasonId)
     return token === null ? undefined : { ...convocatoriaBase, token, cap: signupCap }
+  }
+
+  // El jugador, en una fecha por link en armado (partidos y bowling): la lista
+  // de anotados y "Me anoto". Sin asiento en esta disciplina no hay botón:
+  // `set_my_attendance` igual lo rechazaría.
+  if (signupCap !== null && matchday.status === 'DRAFT' && !header.isAdmin) {
+    const seats = squadSeats(await attendancesOf(supabase, matchday.id))
+    const mine = seats.find((seat) => seat.vos)
+    body = (
+      <Anotarse
+        seasonId={seasonId}
+        matchdayId={matchday.id}
+        cap={signupCap}
+        players={seats.filter((seat) => seat.playing).map((seat) => ({ name: seat.name, vos: seat.vos === true }))}
+        seat={me === null ? null : mine === undefined ? 'otherSport' : mine.playing ? 'playing' : 'free'}
+      />
+    )
   }
 
   if (isRanking && matchday.status === 'DRAFT' && header.isAdmin) {

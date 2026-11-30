@@ -5,6 +5,7 @@ import type { DisciplineHeader, MatchdaySummary, SeasonHeader } from '@/db/read'
 import {
   diaFecha,
   faltanTexto,
+  faltanLugaresTexto,
   fechasVivas,
   hrefFecha,
   ordenarPorCercania,
@@ -82,6 +83,7 @@ function viva(over: Partial<FechaViva> = {}): FechaViva {
     status: 'OPEN',
     playedOn: '2026-11-18',
     puedeCargar: true,
+    signupCap: null,
     ...over,
   }
 }
@@ -108,6 +110,14 @@ describe('fechasVivas', () => {
     expect(fechasVivas(temporada(), abierta)[0]?.puedeCargar).toBe(false)
     expect(fechasVivas(temporada({ isAdmin: true }), abierta)[0]?.puedeCargar).toBe(true)
     expect(fechasVivas(temporada({ playersCanScore: true }), abierta)[0]?.puedeCargar).toBe(true)
+  })
+
+  it('trae el cupo de una fecha por link, y `null` la de a mano', () => {
+    const vivas = fechasVivas(temporada(), [
+      fecha({ id: 'a', status: 'DRAFT', signupCap: 10 }),
+      fecha({ id: 'b', status: 'DRAFT', signupCap: null }),
+    ])
+    expect(vivas.map((f) => f.signupCap)).toEqual([10, null])
   })
 })
 
@@ -177,6 +187,14 @@ describe('textos de la fecha', () => {
     expect(faltanTexto(3)).toBe('Faltan 3 partidos')
     expect(faltanTexto(1)).toBe('Falta 1 partido')
     expect(faltanTexto(0)).toBe('Todos cargados')
+  })
+
+  it('cuántos lugares faltan en una fecha por link, o "Completa"', () => {
+    expect(faltanLugaresTexto(7, 10)).toBe('Faltan 3')
+    expect(faltanLugaresTexto(9, 10)).toBe('Falta 1')
+    expect(faltanLugaresTexto(10, 10)).toBe('Completa')
+    // El admin puede tildar de más a mano: sigue completa, no "Faltan -1".
+    expect(faltanLugaresTexto(11, 10)).toBe('Completa')
   })
 
   it('el progreso del torneo, como la Tabla: la fecha en juego de las que tiene', () => {

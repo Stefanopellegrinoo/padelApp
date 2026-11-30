@@ -15,6 +15,8 @@ interface PickerProps {
   initialSelected: string | null
   claimError: string | undefined
   adminName: string
+  /** El `?fecha=` del link para anotarse: viaja con el reclamo, que lo valida. */
+  fecha?: string
 }
 
 /**
@@ -26,7 +28,7 @@ interface PickerProps {
  * of the query param (see `page.tsx`), so a failed `claimSeat` — which still
  * redirects to `?selected=` on error, unchanged — keeps the same seat picked.
  */
-export function Picker({ token, seats, initialSelected, claimError, adminName }: PickerProps) {
+export function Picker({ token, seats, initialSelected, claimError, adminName, fecha }: PickerProps) {
   const [selected, setSelected] = useState(initialSelected)
   const selectedSeat = seats.find((seat) => seat.entry_id === selected && !seat.claimed) ?? null
 
@@ -34,6 +36,7 @@ export function Picker({ token, seats, initialSelected, claimError, adminName }:
     <>
       <section className="flex-1 px-4 pt-5 pb-4">
         <h2 className="mb-3 font-titulo text-[26px]">¿Cuál sos vos?</h2>
+        {fecha !== undefined && <p className="mb-3 text-[15px] text-muted">Elegí tu nombre y quedás anotado en la fecha.</p>}
         <ul className="flex flex-col gap-2">
           {seats.map((seat) => {
             if (seat.claimed) {
@@ -97,6 +100,7 @@ export function Picker({ token, seats, initialSelected, claimError, adminName }:
           <form action={claimSeat}>
             <input type="hidden" name="token" value={token} />
             <input type="hidden" name="entryId" value={selectedSeat.entry_id} />
+            {fecha !== undefined && <input type="hidden" name="fecha" value={fecha} />}
             <SubmitButton className={button('primary', { size: 'lg', full: true })}>
               Entrar como {selectedSeat.display_name}
             </SubmitButton>

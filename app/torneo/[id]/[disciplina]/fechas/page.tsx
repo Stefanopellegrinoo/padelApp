@@ -12,6 +12,7 @@ import {
   type MatchResult,
 } from '@/core'
 import {
+  attendancesOf,
   closedScoresOf,
   entriesOf,
   matchdayDetail,
@@ -83,11 +84,17 @@ export default async function FechasPage({ params }: PageProps) {
 
   // Bowling (S4): sus fechas no tienen partidos; el ganador sale de los awards y su marca de los pinos.
   const byPins = discipline.formatoDefault.kind === 'RANKING'
-  const [closedDetails, openDetail, scoresByNumber] = await Promise.all([
+  // La fecha por link en armado (odd/tasks/convocatorias.md): cuántos se anotaron del cupo.
+  const signupMatchday =
+    regularMatchdays.find((matchday) => matchday.status === 'DRAFT' && (matchday.signupCap ?? null) !== null) ?? null
+  const [closedDetails, openDetail, scoresByNumber, signupAttendances] = await Promise.all([
     Promise.all(closedMatchdays.map((matchday) => matchdayDetail(supabase, matchday.id))),
     openMatchday !== null ? matchdayDetail(supabase, openMatchday.id) : Promise.resolve(null),
     byPins ? closedScoresOf(supabase, discipline.id) : Promise.resolve(new Map<number, Map<string, number>>()),
+    signupMatchday !== null ? attendancesOf(supabase, signupMatchday.id) : Promise.resolve(null),
   ])
+  // Las filas `PLAYING`, lo mismo que cuenta `set_my_attendance` contra el cupo.
+  const signed = signupAttendances === null ? 0 : [...signupAttendances.values()].filter((s) => s === 'PLAYING').length
   const detailByMatchdayId = new Map(
     closedMatchdays.map((matchday, index) => [matchday.id, closedDetails[index]]),
   )
@@ -229,7 +236,11 @@ export default async function FechasPage({ params }: PageProps) {
                   ? openLoaded !== null && openDetail !== null && openDetail.matches.length > 0
                     ? `En juego, ${openLoaded} de ${openDetail.matches.length} cargados`
                     : 'En juego'
-                  : 'Armando'
+                  : matchday.signupCap != null
+                    ? signed >= matchday.signupCap
+                      ? 'Completa'
+                      : `Anotados ${signed} de ${matchday.signupCap}`
+                    : 'Armando'
               return (
                 <li key={matchday.id} className="py-2">
                   <Link

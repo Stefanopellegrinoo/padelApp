@@ -244,6 +244,39 @@ describe('Inicio, la fecha de arriba', () => {
     expect(hero).not.toContain('Faltan')
   })
 
+  it('una fecha por link: los cuadraditos son el cupo, "7 de 10 anotados" y "Faltan 3"', async () => {
+    vi.mocked(seasonMatchdaysOf).mockResolvedValueOnce([matchday({ id: 'md2', number: 2, status: 'DRAFT', signupCap: 10 })])
+    vi.mocked(entriesOf).mockResolvedValueOnce(Array.from({ length: 12 }, (_, i) => squad(`e${i}`)))
+    vi.mocked(attendancesOf).mockResolvedValueOnce(
+      new Map([
+        ...Array.from({ length: 7 }, (_, i) => [`e${i}` as EntryId, 'PLAYING' as const] as const),
+        ['e9' as EntryId, 'ABSENT' as const],
+      ]),
+    )
+    const html = (await render()).replaceAll('<!-- -->', '')
+    const hero = html.slice(html.indexOf('<header'), html.indexOf('</header>'))
+    expect(hero.match(/<i /g)).toHaveLength(10)
+    expect(hero.match(/<i class="[^"]*bg-on-block[ "]/g)).toHaveLength(7)
+    expect(hero).toContain('7 de 10')
+    expect(hero).toContain('anotados')
+    expect(hero).toContain('Faltan 3')
+    expect(hero).not.toContain('confirmados')
+    expect(hero).not.toContain('Parejas sin sortear')
+  })
+
+  it('una fecha por link llena: "Completa"', async () => {
+    vi.mocked(seasonMatchdaysOf).mockResolvedValueOnce([matchday({ id: 'md2', number: 2, status: 'DRAFT', signupCap: 4 })])
+    vi.mocked(entriesOf).mockResolvedValueOnce(Array.from({ length: 6 }, (_, i) => squad(`e${i}`)))
+    vi.mocked(attendancesOf).mockResolvedValueOnce(
+      new Map(Array.from({ length: 4 }, (_, i) => [`e${i}` as EntryId, 'PLAYING' as const] as const)),
+    )
+    const html = (await render()).replaceAll('<!-- -->', '')
+    const hero = html.slice(html.indexOf('<header'), html.indexOf('</header>'))
+    expect(hero).toContain('4 de 4')
+    expect(hero).toContain('Completa')
+    expect(hero).not.toContain('Faltan')
+  })
+
   it('sin ninguna fecha viva, el bloque no inventa una', async () => {
     const html = await render()
     expect(html).not.toContain('Ver la fecha')

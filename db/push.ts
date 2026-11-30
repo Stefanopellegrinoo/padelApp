@@ -60,6 +60,12 @@ export async function notifyIfFull(supabase: Client, matchdayId: string): Promis
   if (!publicKey || !privateKey || !subject) return
 
   try {
+    // ponytail: `take_full_notice` corre con la sesión de quien completó el cupo,
+    // así que esa persona puede pedirla directo y recibir los dispositivos del
+    // admin (`endpoint`, `p256dh`, `auth`). Sin la clave privada VAPID no le
+    // sirven para mandarle nada, pero sí para marcar la fecha como avisada sin
+    // que el aviso salga. Si importa: leerlos del lado del servidor con
+    // `service_role` (hoy la app no lo usa en producción, docs/despliegue.md).
     const { data, error } = await supabase.rpc('take_full_notice', { p_matchday: matchdayId })
     if (error !== null || data === null || data.length === 0) return
     const first = data[0]!
@@ -73,8 +79,11 @@ export async function notifyIfFull(supabase: Client, matchdayId: string): Promis
     // intento por fecha llena. Si se acumulan, borrarlo acá con `service_role`.
     await Promise.allSettled(
       data.map((row) =>
+        // Con tiempo límite: el envío se espera dentro de la acción de quien se
+        // anotó, y un servicio de notificaciones colgado no puede dejarlo esperando.
         sendNotification({ endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } }, payload, {
           vapidDetails: { subject, publicKey, privateKey },
+          timeout: 5000,
         }),
       ),
     )

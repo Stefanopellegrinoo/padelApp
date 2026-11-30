@@ -76,7 +76,7 @@ describe('fullNoticeOf', () => {
 })
 
 describe('notifyIfFull', () => {
-  it('manda un aviso por dispositivo, con las claves VAPID', async () => {
+  it('manda un aviso por dispositivo, con las claves VAPID y un tiempo límite', async () => {
     await notifyIfFull(supabase, 'm5')
 
     expect(rpc).toHaveBeenCalledWith('take_full_notice', { p_matchday: 'm5' })
@@ -91,7 +91,7 @@ describe('notifyIfFull', () => {
       expect(sendNotification).toHaveBeenCalledWith(
         { endpoint, keys: { p256dh: 'clave', auth: 'secreto' } },
         payload,
-        { vapidDetails },
+        { vapidDetails, timeout: 5000 },
       )
     }
   })

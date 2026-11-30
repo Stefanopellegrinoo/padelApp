@@ -24,6 +24,7 @@ import {
   sameSide,
   sideWords,
   snapshotForMatchday,
+  sportLabel,
   thirdPlaceNote,
   unitOf,
   usesSetsDiff,
@@ -42,6 +43,7 @@ import {
   myEntryId,
   pairLocksOf,
   seasonHeader,
+  seasonInviteToken,
   seasonMatchdaysOf,
 } from '@/db/read'
 import { pairingContextFor } from '@/db/matchday'
@@ -67,6 +69,7 @@ import {
 import { CierreFecha, Rayitas, type ParteVM } from './carga'
 import { marcadorDeTarjeta } from './carga-state'
 import { ArmadoPinos, CargaDePinos, TablaDePinos } from './pinos'
+import type { ConvocatoriaProps } from './convocatoria'
 import { tablaDePinos, type JugadorPinosVM } from './pinos-state'
 import { DiaDeLaFecha } from './dia'
 import { Llave, type LlaveMatchVM } from './llave'
@@ -206,8 +209,13 @@ export default async function FechaDetailPage({ params }: PageProps) {
       (candidate) => candidate.status === 'CLOSED' && candidate.number > matchday.number,
     ) && !ownMatchdays.some((candidate) => candidate.status === 'OPEN' && candidate.id !== matchday.id)
 
-  // Los asientos de "Quién viene", para los dos armados. Sin fila de
-  // asistencia es "viene" (el porqué, en el armado de partidos, abajo).
+  // `matchdays.signup_cap` (convocatorias): con número, la fecha se llena por link.
+  const signupCap = matchday.signupCap ?? null
+
+  // Los asientos de "Quién viene", para los dos armados. A mano, sin fila de
+  // asistencia es "viene" (el porqué, en el armado de partidos, abajo). Por
+  // link es al revés: viene sólo quien tiene fila `PLAYING` (se anotó, o lo
+  // tildó el admin), y `seedAttendances` no siembra nada.
   const squadSeats = (attendances: Map<string, 'PLAYING' | 'ABSENT'>): SeatVM[] =>
     entries
       .filter((entry) => entry.kind === 'SQUAD')
@@ -215,17 +223,35 @@ export default async function FechaDetailPage({ params }: PageProps) {
       .map((entry) => ({
         entryId: entry.id,
         name: entry.displayName,
-        playing: attendances.get(entry.id) !== 'ABSENT',
+        playing:
+          signupCap !== null ? attendances.get(entry.id) === 'PLAYING' : attendances.get(entry.id) !== 'ABSENT',
         vos: entry.id === me,
       }))
 
+  // La tarjeta "Anotados" de los dos armados, sólo por link. El token del link
+  // de invitación es del admin (RPC `season_invite_token`): se lee sólo acá.
+  const convocatoriaBase = {
+    seasonId,
+    matchdayId: matchday.id,
+    matchdayNumber: matchday.number,
+    sport: sportLabel(discipline.kind),
+    sideSize: discipline.pairSize,
+  }
+  const convocatoriaOf = async (): Promise<Omit<ConvocatoriaProps, 'signed'> | undefined> => {
+    if (signupCap === null) return undefined
+    const token = await seasonInviteToken(supabase, seasonId)
+    return token === null ? undefined : { ...convocatoriaBase, token, cap: signupCap }
+  }
+
   if (isRanking && matchday.status === 'DRAFT' && header.isAdmin) {
-    const [attendances, scores] = await Promise.all([
+    const [attendances, scores, convocatoria] = await Promise.all([
       attendancesOf(supabase, matchday.id),
       matchdayScoresOf(supabase, matchday.id),
+      convocatoriaOf(),
     ])
     body = (
       <ArmadoPinos
+        convocatoria={convocatoria}
         seasonId={seasonId}
         matchdayId={matchday.id}
         disciplina={disciplina}
@@ -361,7 +387,7 @@ export default async function FechaDetailPage({ params }: PageProps) {
   // `attendances_write` no deja tildar a nadie que no sea admin. Un jugador que
   // llegue a esta URL ve la tarjeta de arriba, que es la verdad para él.
   if (!isMasters && !isRanking && matchday.status === 'DRAFT' && header.isAdmin) {
-    const [attendances, detail, locks, lastHistory, beforeLastHistory, { fixedTeams }] = await Promise.all([
+    const [attendances, detail, locks, lastHistory, beforeLastHistory, { fixedTeams }, convocatoria] = await Promise.all([
       attendancesOf(supabase, matchday.id),
       matchdayDetail(supabase, matchday.id),
       pairLocksOf(supabase, matchday.id),
@@ -369,6 +395,7 @@ export default async function FechaDetailPage({ params }: PageProps) {
       closedHistory(supabase, matchday.disciplineId, matchdayNumber - 2),
       // `fixedTeams` no viaja en `DisciplineHeader`: se pide con `disciplineConfig`, como en Ajustes.
       disciplineConfig(supabase, matchday.disciplineId),
+      convocatoriaOf(),
     ])
 
     const { defenders, defendersAlreadyRepeated, previousPairs } = previousContext(lastHistory, beforeLastHistory)
@@ -552,6 +579,7 @@ export default async function FechaDetailPage({ params }: PageProps) {
         formatDrifted={formatDrifted}
         fixedTeams={fixedTeams}
         groupPreview={groupPreview}
+        convocatoria={convocatoria}
       />
     )
   }

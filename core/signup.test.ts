@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { MAX_SIGNUP_CAP, signupCapError } from './signup'
+import { MAX_SIGNUP_CAP, defaultSignupCap, signupCapError } from './signup'
 
 describe('signupCapError', () => {
   it('accepts a cap that reaches the floor and is even, in pairs', () => {
@@ -31,5 +31,27 @@ describe('signupCapError', () => {
     expect(signupCapError(64, 2)).toBeNull()
     expect(signupCapError(65, 1)).toBe('El cupo puede ser de 64 jugadores como mucho.')
     expect(signupCapError(66, 2)).toBe('El cupo puede ser de 64 jugadores como mucho.')
+  })
+})
+
+describe('defaultSignupCap', () => {
+  it('uses the squad size when it is already a valid cap', () => {
+    expect(defaultSignupCap(10, 2)).toBe(10)
+    expect(defaultSignupCap(7, 1)).toBe(7)
+  })
+
+  it('rounds an odd squad up to the next even cap when sides are pairs', () => {
+    expect(defaultSignupCap(9, 2)).toBe(10)
+  })
+
+  it('lifts a squad below the floor up to the floor', () => {
+    expect(defaultSignupCap(2, 2)).toBe(4)
+    expect(defaultSignupCap(3, 2)).toBe(4)
+    expect(defaultSignupCap(1, 1)).toBe(2)
+  })
+
+  it('never goes above the ceiling', () => {
+    expect(defaultSignupCap(80, 2)).toBe(MAX_SIGNUP_CAP)
+    expect(defaultSignupCap(65, 1)).toBe(MAX_SIGNUP_CAP)
   })
 })

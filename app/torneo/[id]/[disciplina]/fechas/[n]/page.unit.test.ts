@@ -79,6 +79,8 @@ const escena = vi.hoisted(() => ({
   attendances: new Map<string, 'PLAYING' | 'ABSENT'>(),
   scores: new Map<string, number>(),
   playersCanScore: false,
+  // `matchdays.signup_cap` (convocatorias): `null` es a mano, con número es por link.
+  signupCap: null as number | null,
 }))
 
 vi.mock('@/db/discipline', async (importOriginal) => {
@@ -181,6 +183,7 @@ vi.mock('@/db/read', async (importOriginal) => {
       allowsDraw: false,
       formato: escena.formato,
       matchFormat: null,
+      signupCap: escena.signupCap,
     }
   }
 
@@ -200,6 +203,7 @@ vi.mock('@/db/read', async (importOriginal) => {
     entriesOf: async () => entries(),
     attendancesOf: async () => escena.attendances,
     matchdayScoresOf: async () => escena.scores,
+    seasonInviteToken: async () => 'tok',
     // Quién mira: nadie del plantel, así ninguna fila sale marcada como "vos".
     myEntryId: async () => null,
     pairLocksOf: async () => [],
@@ -1435,5 +1439,64 @@ describe('una fecha por ranking (bowling, S4)', () => {
     expect(html.match(/font-cond text-right text-\[26px\]">10</g)).toHaveLength(2)
     expect(html).toContain('font-cond text-right text-[26px]">5<')
     expect(html).toContain('Reabrir fecha')
+  })
+})
+
+describe('el armado de una fecha por link (convocatorias)', () => {
+  // Se anotó el 1, el 2 se bajó, y del 3 al 8 nadie tocó nada.
+  const unoAnotado = () =>
+    new Map<string, 'PLAYING' | 'ABSENT'>([
+      ['e1', 'PLAYING'],
+      ['e2', 'ABSENT'],
+    ])
+  const quienViene = (html: string) => /Quién viene<\/h2><span[^>]*>(\d+)\/(\d+)</.exec(html)?.slice(1, 3)
+
+  afterEach(() => {
+    escena.formato = { kind: 'ROUND_ROBIN' }
+    escena.status = 'OPEN'
+    escena.isAdmin = true
+    escena.attendances = new Map()
+    escena.signupCap = null
+  })
+
+  it('partidos: sin fila es "no viene", y la tarjeta "Anotados" va arriba de "Quién viene"', async () => {
+    escena.status = 'DRAFT'
+    escena.signupCap = 10
+    escena.attendances = unoAnotado()
+    const html = (await render()).replaceAll('<!-- -->', '')
+    expect(quienViene(html)).toEqual(['1', '8'])
+    expect(html).toContain('Anotados')
+    expect(html).toContain('1 de 10')
+    expect(html).toContain('Compartir link para anotarse')
+    expect(html.indexOf('Anotados')).toBeLessThan(html.indexOf('Quién viene'))
+  })
+
+  it('bowling: la misma tarjeta y la misma cuenta', async () => {
+    escena.formato = { kind: 'RANKING' }
+    escena.status = 'DRAFT'
+    escena.signupCap = 4
+    escena.attendances = unoAnotado()
+    const html = (await render()).replaceAll('<!-- -->', '')
+    expect(quienViene(html)).toEqual(['1', '8'])
+    expect(html).toContain('1 de 4')
+    expect(html.indexOf('Anotados')).toBeLessThan(html.indexOf('Quién viene'))
+  })
+
+  it('no-regresión: a mano, sin fila sigue siendo "viene" y no hay tarjeta', async () => {
+    escena.status = 'DRAFT'
+    escena.attendances = unoAnotado()
+    const html = (await render()).replaceAll('<!-- -->', '')
+    expect(quienViene(html)).toEqual(['7', '8'])
+    expect(html).not.toContain('Anotados')
+    expect(html).not.toContain('Compartir link para anotarse')
+  })
+
+  it('no-regresión: bowling a mano tampoco tiene tarjeta', async () => {
+    escena.formato = { kind: 'RANKING' }
+    escena.status = 'DRAFT'
+    escena.attendances = unoAnotado()
+    const html = (await render()).replaceAll('<!-- -->', '')
+    expect(quienViene(html)).toEqual(['7', '8'])
+    expect(html).not.toContain('Anotados')
   })
 })

@@ -19,3 +19,14 @@ export function signupCapError(cap: number, sideSize: SideSize): string | null {
   if (cap > MAX_SIGNUP_CAP) return `El cupo puede ser de ${MAX_SIGNUP_CAP} jugadores como mucho.`
   return null
 }
+
+/**
+ * El cupo con que arranca "Por link" al abrir una fecha: el plantel de la
+ * disciplina si ya es un cupo válido; si no, el válido más cercano para arriba
+ * (el piso, o el par siguiente si se juega de a dos), sin pasar el techo.
+ */
+export function defaultSignupCap(squadSize: number, sideSize: SideSize): number {
+  const cap = Math.max(squadSize, minSquadFor(sideSize))
+  const even = sideSize === 2 && cap % 2 !== 0 ? cap + 1 : cap
+  return Math.min(even, MAX_SIGNUP_CAP)
+}

@@ -8,6 +8,7 @@ import { confirmMatchday, saveMatchdayScore, toggleAttendance, type WriteResult 
 import { Asiento, type SeatVM } from './armado'
 import { applySeatTick } from './armado-state'
 import { BorrarFecha } from './borrar'
+import { Convocatoria, type ConvocatoriaProps } from './convocatoria'
 import { leerPinos, type FilaPinos, type JugadorPinosVM } from './pinos-state'
 import { mensajeDeFalla } from './sin-conexion'
 
@@ -41,6 +42,7 @@ export function ArmadoPinos({
   matchdayNumber,
   seats,
   loadedScores,
+  convocatoria,
 }: {
   seasonId: string
   matchdayId: string
@@ -49,6 +51,8 @@ export function ArmadoPinos({
   seats: SeatVM[]
   /** Pinos ya cargados (una vuelta al armado los conserva): los cuenta "Borrar fecha". */
   loadedScores: number
+  /** Sólo en una fecha por link: la tarjeta "Anotados", como en el armado de partidos. */
+  convocatoria?: Omit<ConvocatoriaProps, 'signed'>
 }) {
   const [optimisticSeats, tickSeat] = useOptimistic(seats, applySeatTick)
   const [, startSeatTransition] = useTransition()
@@ -87,6 +91,8 @@ export function ArmadoPinos({
             : 'Hacen falta al menos dos para abrir la fecha.'}
         </p>
       </section>
+
+      {convocatoria !== undefined && <Convocatoria {...convocatoria} signed={confirmed} />}
 
       <section className="flex flex-col gap-2">
         <div className="flex items-baseline justify-between gap-2">

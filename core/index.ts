@@ -85,7 +85,7 @@ export { validateConfig, defaultConfig, disciplineProfile, effectiveMatchFormat,
 //── El cupo de una fecha por link (odd/tasks/convocatorias.md) ──────────────
 // Lo valida `createMatchday`/`setSignupCap` (db/matchday.ts) y el stepper de
 // "Abrir fecha" con la misma función, para que digan lo mismo.
-export { MAX_SIGNUP_CAP, signupCapError } from './signup'
+export { MAX_SIGNUP_CAP, defaultSignupCap, signupCapError } from './signup'
 
 // ── Building a matchday ──────────────────────────────────────────────────────
 // `buildSides` (PR16, design PUNTO 5) is the Side-native entry point: with

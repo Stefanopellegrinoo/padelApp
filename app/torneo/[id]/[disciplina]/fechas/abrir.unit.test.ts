@@ -48,7 +48,7 @@ describe('today', () => {
 describe('AbrirFecha — el texto del botón', () => {
   const botonDe = (sportName?: string) =>
     renderToStaticMarkup(
-      createElement(AbrirFecha, { seasonId: 's1', disciplineId: 'd1' as DisciplineId, number: 3, sportName }),
+      createElement(AbrirFecha, { seasonId: 's1', disciplineId: 'd1' as DisciplineId, number: 3, sportName, sideSize: 2, squadSize: 8 }),
     )
 
   it('con deporte lo nombra, en un renglón propio y más chico', () => {
@@ -72,7 +72,7 @@ describe('AbrirFecha — el texto del botón', () => {
 describe('Abrir fecha y armar el Masters — el día', () => {
   it('Abrir fecha: "Se juega el" con el día escrito, y el botón a lo ancho abajo', async () => {
     const markup = renderToStaticMarkup(
-      createElement(AbrirFecha, { seasonId: 's1', disciplineId: 'd1' as DisciplineId, number: 3 }),
+      createElement(AbrirFecha, { seasonId: 's1', disciplineId: 'd1' as DisciplineId, number: 3, sideSize: 2, squadSize: 8 }),
     )
     expect(markup).toMatch(/<input[^>]*type="date"[^>]*aria-label="Día de la fecha"/)
     expect(markup).toContain('Se juega el')

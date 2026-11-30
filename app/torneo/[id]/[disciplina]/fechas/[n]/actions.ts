@@ -29,6 +29,7 @@ import {
   setMatchdayDate,
   setMatchdayFormat,
   setMatchFormat,
+  setSignupCap,
   syncGuestSeat,
   unlockPair,
 } from '@/db/matchday'
@@ -95,6 +96,20 @@ export async function toggleAttendance(
     await setAttendance(supabase, matchdayId, entryId, status)
     await syncGuestSeat(supabase, matchdayId)
   })
+}
+
+/**
+ * El cupo de una fecha por link. Pasa por `inDraft` como el resto del armado
+ * (ahí la siembra no hace nada) y la base rebota si queda por debajo de los
+ * anotados: "Ya hay 9 anotados."
+ */
+export async function changeSignupCap(
+  seasonId: string,
+  matchdayId: string,
+  matchdayNumber: number,
+  cap: number,
+): Promise<WriteResult> {
+  return inDraft(seasonId, matchdayId, matchdayNumber, (supabase) => setSignupCap(supabase, matchdayId, cap))
 }
 
 /**

@@ -7,27 +7,31 @@
  * Los botones llevan un borde de `muted` al 60 %: el relleno `chip` solo casi no se distingue de la
  * hoja (`surface-2`), blanca en claro y azul noche en oscuro. Así el borde da 3:1 contra el fondo en
  * los dos temas. Es una sombra interior y no un `border`, para que el botón siga midiendo 44.
+ *
+ * `step` es de a cuánto se mueve (de a uno si no se dice; el cupo de una fecha de a dos va de a 2).
  */
 export function Stepper({
   value,
   min,
   max,
+  step = 1,
   onChange,
 }: {
   value: number
   min: number
   max: number
+  step?: number
   onChange: (next: number) => void
 }) {
   const button =
     'h-[44px] w-[44px] shrink-0 rounded-btn bg-chip text-[18px] font-extrabold shadow-[inset_0_0_0_1.5px_color-mix(in_srgb,var(--color-muted)_60%,transparent)] disabled:opacity-40'
   return (
     <div className="flex shrink-0 items-center gap-2">
-      <button type="button" className={button} disabled={value <= min} onClick={() => onChange(value - 1)}>
+      <button type="button" className={button} disabled={value - step < min} onClick={() => onChange(value - step)}>
         −
       </button>
       <span className="w-9 text-center font-cond text-[28px]">{value}</span>
-      <button type="button" className={button} disabled={value >= max} onClick={() => onChange(value + 1)}>
+      <button type="button" className={button} disabled={value + step > max} onClick={() => onChange(value + step)}>
         +
       </button>
     </div>

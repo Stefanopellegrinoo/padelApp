@@ -179,7 +179,14 @@ export default async function FechasPage({ params }: PageProps) {
 
       <div className="flex flex-col gap-6 px-4 pt-5 pb-8">
         {header.isAdmin && !hasLiveMatchday && (
-          <AbrirFecha seasonId={seasonId} disciplineId={discipline.id} number={nextNumber} sportName={sportName} />
+          <AbrirFecha
+            seasonId={seasonId}
+            disciplineId={discipline.id}
+            number={nextNumber}
+            sportName={sportName}
+            sideSize={discipline.pairSize}
+            squadSize={discipline.config.squadSize}
+          />
         )}
 
         {/* Las fechas se crean de a una (docs/estado.md): no se insertan las

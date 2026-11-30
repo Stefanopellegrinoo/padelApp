@@ -21,6 +21,9 @@ export type WriteResult = { ok: true } | { ok: false; error: string }
  * siempre `defaultDisciplineId`, así que la segunda disciplina de una
  * temporada no tenía forma de abrir una fecha propia.
  *
+ * `signupCap` (convocatorias): con número, la fecha se llena por link hasta
+ * ese cupo; sin él, se arma a mano como siempre.
+ *
  * Devuelve el error en vez de tirarlo porque el CTA es un componente cliente y
  * lo tiene que dibujar en línea.
  */
@@ -28,10 +31,11 @@ export async function openNextMatchday(
   seasonId: string,
   disciplineId: DisciplineId,
   playedOn: string,
+  signupCap?: number,
 ): Promise<WriteResult> {
   try {
     const supabase = await serverClient()
-    await createMatchday(supabase, seasonId, playedOn, disciplineId)
+    await createMatchday(supabase, seasonId, playedOn, disciplineId, signupCap)
     // 'layout': la fecha vive bajo `[disciplina]/fechas`, y este action no
     // conoce el slug — mismo criterio que ya usa
     // `[disciplina]/fechas/[n]/actions.ts` para `inDraft`/`onMatchday`.

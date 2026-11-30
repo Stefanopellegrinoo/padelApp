@@ -35,6 +35,7 @@ import {
   unlockHandPair,
   type WriteResult,
 } from './actions'
+import { Convocatoria, type ConvocatoriaProps } from './convocatoria'
 import {
   applySeatTick,
   armadoWords,
@@ -172,6 +173,8 @@ interface ArmadoProps {
    * incompleto y `pairingContextFor` todavía no puede resolver un orden.
    */
   groupPreview: GroupPreviewVM[] | null
+  /** Sólo en una fecha por link: la tarjeta "Anotados" arriba de "Quién viene". La cuenta la pone el armado. */
+  convocatoria?: Omit<ConvocatoriaProps, 'signed'>
 }
 
 const STEP_TITLE = 'font-titulo text-[22px]'
@@ -216,6 +219,7 @@ export function Armado({
   formatDrifted,
   fixedTeams,
   groupPreview,
+  convocatoria,
 }: ArmadoProps) {
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
@@ -448,6 +452,8 @@ export function Armado({
           ))}
         </section>
       )}
+
+      {convocatoria !== undefined && <Convocatoria {...convocatoria} signed={confirmed} />}
 
       <section className="flex flex-col gap-2">
         <div className="flex items-baseline justify-between gap-2">

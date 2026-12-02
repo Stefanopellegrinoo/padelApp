@@ -11,6 +11,7 @@ import {
   openMatchday,
   proposeTeams,
   removeTeamGuest,
+  reopenMatchday,
   saveResult,
   saveScore,
   saveTeamScore,
@@ -19,6 +20,7 @@ import {
   setMatchdayFormat,
 } from './matchday'
 import { updateDisciplineFormatoDefault } from './discipline'
+import { removeSeat } from './entries'
 import { closedTeamResultsOf, matchdayTeamScoreOf, matchdayTeamsOf } from './read'
 import { adminClient } from './test/admin'
 import { createSeason } from './test/factories'
@@ -619,5 +621,48 @@ describe('los otros formatos no cambian', () => {
       [b!]: [2, seed.config.points[1]],
       [c!]: [2, seed.config.points[1]],
     })
+  })
+})
+
+// ── T4 (verificación independiente): probes que quedan ─────────────────────
+describe('fecha por equipos: bordes que encontró la verificación', () => {
+  it('un award repetido no cierra la fecha y no escribe nada', async () => {
+    const scene = await teamsSeason()
+    const id = await openFecha(scene, scene.squad.slice(0, 4))
+    await saveTeamScore(scene.admin.client, id, { A: 2, B: 0 })
+    const { A } = await matchdayTeamsOf(scene.admin.client, id)
+    const dup = [A[0]!, A[0]!].map((entryId) => award(entryId, 1, 3))
+    const { error } = await scene.admin.client.rpc('close_matchday', { p_matchday: id, p_awards: dup })
+    expect(error).not.toBeNull()
+    expect(await statusOf(id)).toBe('OPEN')
+    expect(await awardsOf(id)).toEqual({})
+  })
+
+  it('sacar del plantel a alguien que está en un equipo de una fecha en armado lo explica y no toca los equipos', async () => {
+    const scene = await teamsSeason()
+    const id = await draftFecha(scene, scene.squad.slice(0, 4))
+    await proposeTeams(scene.admin.client, id, () => 0.5)
+    const before = await memberRows(id)
+    await expect(removeSeat(scene.admin.client, scene.squad[0]!)).rejects.toThrow(
+      'Este jugador está en un equipo de una fecha en armado: marcalo como que no viene y volvé a armar los equipos antes de sacarlo.',
+    )
+    expect(await memberRows(id)).toEqual(before)
+  })
+
+  it('reabrir una fecha por equipos borra los puntos, conserva el resultado y vuelve a cerrar', async () => {
+    const scene = await teamsSeason()
+    const id = await openFecha(scene, scene.squad.slice(0, 4))
+    await saveTeamScore(scene.admin.client, id, { A: 2, B: 2 })
+    await closeMatchday(scene.admin.client, id)
+    expect(Object.keys(await awardsOf(id))).toHaveLength(4)
+    await reopenMatchday(scene.admin.client, id)
+    expect(await awardsOf(id)).toEqual({})
+    expect(await scoreRows(id)).toEqual([
+      { team: 'A', goals: 2 },
+      { team: 'B', goals: 2 },
+    ])
+    await saveTeamScore(scene.admin.client, id, { A: 3, B: 2 })
+    await closeMatchday(scene.admin.client, id)
+    expect(Object.values(await awardsOf(id)).map(([, points]) => points)).toEqual([3, 3])
   })
 })

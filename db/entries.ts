@@ -218,6 +218,19 @@ export async function unlinkSeat(supabase: Client, entryId: string): Promise<voi
  * que a quien no organiza se le decía que sacó al jugador mientras el plantel
  * seguía intacto. Ahora rebota.
  */
+/** Si el asiento está en un equipo de alguna fecha por equipos todavía en armado. Ante la duda, `false`: queda el mensaje de siempre. */
+async function inDraftTeam(supabase: Client, entryId: string): Promise<boolean> {
+  const { data: rows } = await supabase.from('matchday_team_members').select('matchday_id').eq('entry_id', entryId)
+  const ids = (rows ?? []).map((row) => row.matchday_id)
+  if (ids.length === 0) return false
+  const { count } = await supabase
+    .from('matchdays')
+    .select('id', { count: 'exact', head: true })
+    .in('id', ids)
+    .eq('status', 'DRAFT')
+  return (count ?? 0) > 0
+}
+
 export async function removeSeat(supabase: Client, entryId: string): Promise<void> {
   const { error } = await supabase.rpc('remove_squad_seat', { p_entry: entryId })
   if (error === null) return
@@ -225,6 +238,14 @@ export async function removeSeat(supabase: Client, entryId: string): Promise<voi
   // La FK se chequea al final de la sentencia y sale de la función con su
   // SQLSTATE intacto, así que este traductor sigue sirviendo tal cual.
   if (error.code === '23503') {
+    // Una fecha por equipos en armado también cuelga del asiento
+    // (`matchday_team_members`, 0133), y ahí el jugador todavía no jugó nada:
+    // la salida es sacarlo de los equipos, no resignarse a dejarlo.
+    if (await inDraftTeam(supabase, entryId)) {
+      throw new EdgeError(
+        'Este jugador está en un equipo de una fecha en armado: marcalo como que no viene y volvé a armar los equipos antes de sacarlo.',
+      )
+    }
     throw new EdgeError(
       'Este jugador ya jugó alguna fecha, así que no se puede sacar: sus resultados quedarían colgados. Podés desvincular el reclamo y cambiarle el nombre.',
     )

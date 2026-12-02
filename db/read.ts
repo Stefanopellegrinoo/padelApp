@@ -26,6 +26,8 @@ import type {
   SetScore,
   Side,
   SideSize,
+  Teams,
+  TeamScore,
 } from '@/core'
 import type { Client } from './client'
 import { EdgeError } from './errors'
@@ -653,6 +655,37 @@ export async function attendancesOf(
     .eq('matchday_id', matchdayId)
   if (error) throw new EdgeError(`No se pudo leer el presentismo: ${error.message}`)
   return new Map((data ?? []).map((row) => [row.entry_id, row.status as 'PLAYING' | 'ABSENT']))
+}
+
+/**
+ * Los dos equipos de una fecha por equipos (odd/tasks/equipos.md), con sus
+ * invitados. Vacíos para una fecha de otro formato, una sin armar, o para
+ * quien no ve la temporada (RLS). Cada equipo, ordenado por `entry_id`: el
+ * orden para dibujar lo pone la pantalla.
+ */
+export async function matchdayTeamsOf(supabase: Client, matchdayId: string): Promise<Teams> {
+  const { data, error } = await supabase
+    .from('matchday_team_members')
+    .select('entry_id, team')
+    .eq('matchday_id', matchdayId)
+    .order('entry_id', { ascending: true })
+  if (error) throw new EdgeError(`No se pudieron leer los equipos: ${error.message}`)
+  const teams: Teams = { A: [], B: [] }
+  for (const row of data ?? []) teams[row.team === 'A' ? 'A' : 'B'].push(row.entry_id)
+  return teams
+}
+
+/** Los goles de los dos equipos de una fecha por equipos, o `null` si falta alguno. */
+export async function matchdayTeamScoreOf(supabase: Client, matchdayId: string): Promise<TeamScore | null> {
+  const { data, error } = await supabase
+    .from('matchday_team_scores')
+    .select('team, goals')
+    .eq('matchday_id', matchdayId)
+  if (error) throw new EdgeError(`No se pudo leer el resultado: ${error.message}`)
+  const goals = new Map((data ?? []).map((row) => [row.team, row.goals]))
+  const a = goals.get('A')
+  const b = goals.get('B')
+  return a === undefined || b === undefined ? null : { A: a, B: b }
 }
 
 /**

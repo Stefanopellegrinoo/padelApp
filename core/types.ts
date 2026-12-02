@@ -94,6 +94,19 @@ export interface SeasonConfig {
   maxMatches?: number
   /** Cómo se armó la primera fecha. Ausente = torneo anterior a este plan. Sólo lo narra Reglas. */
   firstFecha?: FirstFecha
+  /**
+   * Lo que cobra cada jugador en una fecha por equipos (odd/tasks/equipos.md).
+   * OPCIONAL: sin la clave rige 3/1/0 (`teamPointsOf`, core/teams.ts), y una
+   * disciplina que no juega por equipos nunca la lee.
+   */
+  teamPoints?: TeamPoints
+}
+
+/** Ganar, empatar y perder en una fecha por equipos: enteros >= 0, `win >= draw >= loss`. */
+export interface TeamPoints {
+  win: number
+  draw: number
+  loss: number
 }
 
 /**

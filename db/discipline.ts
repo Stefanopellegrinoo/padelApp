@@ -244,6 +244,12 @@ export async function updateDisciplineFormatoDefault(
   if ((current.kind === 'RANKING') !== (formato.kind === 'RANKING')) {
     throw new EdgeError('El ranking por pinos es el formato de bowling: no se cambia.')
   }
+  // Por equipos (fútbol, básquet), lo mismo. `kind` crudo: `TEAMS` todavía no
+  // está en `MatchdayFormatSetting` (odd/tasks/equipos.md, T2).
+  const isTeams = (setting: MatchdayFormatSetting) => (setting.kind as string) === 'TEAMS'
+  if (isTeams(current) !== isTeams(formato)) {
+    throw new EdgeError('Jugar por equipos es el formato de fútbol y básquet: no se cambia.')
+  }
   const { error, count } = await supabase
     .from('disciplines')
     .update({ formato_default: formato as unknown as Json }, { count: 'exact' })

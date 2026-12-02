@@ -1,4 +1,5 @@
 import { minSquadFor } from './constants'
+import { teamPointsErrors } from './teams'
 import { RESULT_FORMAT, SPORTS, modalityShape, sportOf, type Modality, type Sport, type SportId, type TournamentSport } from './sports'
 import type { MatchFormat, MatchFormatOwn, MatchdayFormatSetting, SeasonConfig, SideSize } from './types'
 
@@ -343,6 +344,7 @@ export function validateConfig(config: SeasonConfig, sideSize: SideSize): string
   if (config.firstFecha !== undefined && config.firstFecha !== 'NIVEL' && config.firstFecha !== 'SORTEO') {
     errors.push('La primera fecha tiene que ser por nivel o al azar.')
   }
+  if (config.teamPoints !== undefined) errors.push(...teamPointsErrors(config.teamPoints))
 
   return errors
 }

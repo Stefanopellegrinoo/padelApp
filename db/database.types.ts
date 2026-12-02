@@ -703,6 +703,74 @@ export type Database = {
           },
         ]
       }
+      matchday_team_members: {
+        Row: {
+          entry_id: string
+          matchday_id: string
+          season_id: string
+          team: string
+        }
+        Insert: {
+          entry_id: string
+          matchday_id: string
+          season_id: string
+          team: string
+        }
+        Update: {
+          entry_id?: string
+          matchday_id?: string
+          season_id?: string
+          team?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "matchday_team_members_entry_id_season_id_fkey"
+            columns: ["entry_id", "season_id"]
+            isOneToOne: false
+            referencedRelation: "entries"
+            referencedColumns: ["id", "season_id"]
+          },
+          {
+            foreignKeyName: "matchday_team_members_matchday_id_season_id_fkey"
+            columns: ["matchday_id", "season_id"]
+            isOneToOne: false
+            referencedRelation: "matchdays"
+            referencedColumns: ["id", "season_id"]
+          },
+        ]
+      }
+      matchday_team_scores: {
+        Row: {
+          goals: number
+          matchday_id: string
+          season_id: string
+          team: string
+          updated_at: string
+        }
+        Insert: {
+          goals: number
+          matchday_id: string
+          season_id: string
+          team: string
+          updated_at?: string
+        }
+        Update: {
+          goals?: number
+          matchday_id?: string
+          season_id?: string
+          team?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "matchday_team_scores_matchday_id_season_id_fkey"
+            columns: ["matchday_id", "season_id"]
+            isOneToOne: false
+            referencedRelation: "matchdays"
+            referencedColumns: ["id", "season_id"]
+          },
+        ]
+      }
       matchdays: {
         Row: {
           allows_draw: boolean
@@ -1161,6 +1229,14 @@ export type Database = {
         Returns: boolean
       }
       matchday_season: { Args: { p_matchday: string }; Returns: string }
+      matchday_team_score_is_open: {
+        Args: { p_matchday: string }
+        Returns: boolean
+      }
+      matchday_teams_editable: {
+        Args: { p_matchday: string }
+        Returns: boolean
+      }
       my_discoverable: { Args: never; Returns: boolean }
       my_friend_invite: { Args: never; Returns: string }
       my_player_id: { Args: never; Returns: string }

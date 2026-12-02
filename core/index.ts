@@ -53,6 +53,7 @@ export type {
   Award,
   AwardLine,
   RankingRow,
+  TeamPoints,
 } from './types'
 // `PHASE_ORDER` sale del barrel para su test estructural
 // (`db/match-phase.db.test.ts`): las seis fases están escritas también en el
@@ -128,6 +129,20 @@ export {
   rankingTallies,
   MAX_RANKING_SCORE,
 } from './ranking-fecha'
+
+//── Una fecha por equipos (odd/tasks/equipos.md): dos equipos, un partido ────
+// `db/matchday.ts` arma los equipos con `splitTeams` y cierra con
+// `computeTeamAwards`; `close_matchday` (0136) verifica lo mismo en SQL.
+export type { Team, Teams, TeamScore } from './teams'
+export {
+  splitTeams,
+  computeTeamAwards,
+  teamPointsOf,
+  teamPointsErrors,
+  teamGoalsError,
+  DEFAULT_TEAM_POINTS,
+  MAX_TEAM_GOALS,
+} from './teams'
 
 //── Formato sugerido y grupos de una fecha (REQ-D8-1, PR21) ─────────────────
 // `suggestFormat` es la salida real de W32 (decisión #3863): grupos + llave

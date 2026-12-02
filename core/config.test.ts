@@ -503,6 +503,23 @@ describe('validateConfig con la primera fecha', () => {
   })
 })
 
+// Fecha por equipos (odd/tasks/equipos.md, T1): ganar, empatar y perder viven en la config.
+describe('validateConfig con los puntos por equipos', () => {
+  const ERROR = 'Ganar tiene que pagar al menos lo que empatar, y empatar al menos lo que perder.'
+
+  it('acepta que falten (rige 3/1/0) y unos válidos', () => {
+    expect(validateConfig(defaultConfig(10, 1), 1)).toEqual([])
+    expect(validateConfig({ ...defaultConfig(10, 1), teamPoints: { win: 2, draw: 1, loss: 0 } }, 1)).toEqual([])
+  })
+
+  it('rechaza un orden al revés o un negativo', () => {
+    expect(validateConfig({ ...defaultConfig(10, 1), teamPoints: { win: 1, draw: 3, loss: 0 } }, 1)).toContain(ERROR)
+    expect(validateConfig({ ...defaultConfig(10, 1), teamPoints: { win: 3, draw: 1, loss: -1 } }, 1)).toContain(
+      'Los puntos por ganar, empatar y perder tienen que ser enteros de 0 para arriba.',
+    )
+  })
+})
+
 /** docs/torneos-deportes.md §7: la ÚNICA regla de "a cuánto se juega esta fecha". */
 describe('effectiveMatchFormat', () => {
   const PADEL = SPORTS.PADEL.format

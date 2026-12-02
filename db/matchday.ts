@@ -3,6 +3,7 @@ import {
   buildSides,
   computeAwards,
   computeRankingAwards,
+  computeTeamAwards,
   computeRanking,
   computeStandings,
   currentPhase,
@@ -28,11 +29,15 @@ import {
   rankScores,
   resolveFormato,
   sameSide,
+  shuffled,
   sideOfRow,
   signupCapError,
+  splitTeams,
   snapshotForMatchday,
   sportFamily,
   sportFormatError,
+  teamGoalsError,
+  teamPointsOf,
   type Award,
   type DisciplineId,
   type EntryId,
@@ -48,11 +53,15 @@ import {
   type Side,
   type SideSize,
   type SideStanding,
+  type Team,
+  type Teams,
+  type TeamScore,
 } from '@/core'
 import type { Database, Json } from './database.types'
 import { disciplineConfig } from './discipline'
 import { teamsOf as fixedTeamsOf } from './discipline-teams'
 import { EdgeError } from './errors'
+import { matchdayTeamScoreOf, matchdayTeamsOf } from './read'
 import {
   awardsBefore,
   closedHistory,
@@ -330,6 +339,10 @@ export async function setMatchdayFormat(
   }
   if (formato.kind === 'RANKING') {
     throw new EdgeError('El ranking por pinos no se elige en el armado: es el formato de bowling.')
+  }
+  // Por equipos, lo mismo: lo trae la disciplina (fútbol, básquet).
+  if (isTeamsFecha(matchday)) {
+    throw new EdgeError('Una fecha por equipos no cambia de formato.')
   }
 
   // W78 (verify-report-pr21-cierre, #4016): `matchdays_formato_kind` (0040)
@@ -903,6 +916,9 @@ export async function generatePairs(supabase: Client, matchdayId: string): Promi
   if (isRankingFecha(matchday)) {
     throw new EdgeError('Esta fecha no arma parejas: cada uno carga sus pinos.')
   }
+  if (isTeamsFecha(matchday)) {
+    throw new EdgeError('Esta fecha no arma parejas: se juega por equipos.')
+  }
 
   // `buildSides` (PR16, wired here — PR18a): con `sideSize=2` es `buildPairs`
   // sin cambios (desde PR19 ya devuelve `Side[]` solo); con `sideSize=1` cada
@@ -1374,6 +1390,15 @@ export async function openMatchday(supabase: Client, matchdayId: string): Promis
     await openRankingMatchday(supabase, masters)
     return
   }
+  if (isTeamsFecha(masters)) {
+    // Los equipos los vuelve a verificar `open_matchday` (0135), con su
+    // mensaje: los dos con alguien, cada presente en uno, nadie que no viene.
+    // No hay sets que congelar (`freezeMatchdayFormat`): no hay partidos.
+    assertGuestsNamed(await guestsOf(supabase, matchdayId))
+    const { error } = await supabase.rpc('open_matchday', { p_matchday: matchdayId })
+    if (error !== null) throw new EdgeError(error.message)
+    return
+  }
 
   const { input, guests, matchday } = await pairingContextFor(supabase, matchdayId)
   assertGuestsNamed(guests)
@@ -1417,6 +1442,15 @@ async function openRankingMatchday(supabase: Client, matchday: MatchdayRow): Pro
   await freezeMatchdayFormat(supabase, matchday, present.length)
   const { error } = await supabase.rpc('open_matchday', { p_matchday: matchday.id })
   if (error !== null) throw new EdgeError(error.message)
+}
+
+/**
+ * `matchdays.formato` dice `TEAMS`: dos equipos, un resultado (fútbol,
+ * básquet; odd/tasks/equipos.md). Lee el `kind` crudo porque `TEAMS` todavía
+ * no está en `MatchdayFormat`: sumarlo toca pantallas y el reglamento (T2).
+ */
+function isTeamsFecha(matchday: MatchdayRow): boolean {
+  return (matchday.formato as unknown as { kind: string }).kind === 'TEAMS'
 }
 
 /** `matchdays.formato` dice `RANKING`: la fecha no tiene partidos (bowling, S4). */
@@ -1469,6 +1503,10 @@ export async function closeMatchday(supabase: Client, matchdayId: string): Promi
   const { matchday, config, guests, snapshot } = await matchdayContextFor(supabase, matchdayId)
   if (isRankingFecha(matchday)) {
     await closeRankingMatchday(supabase, matchday, config)
+    return
+  }
+  if (isTeamsFecha(matchday)) {
+    await closeTeamsMatchday(supabase, matchday, config, guests.map((guest) => guest.entryId))
     return
   }
   const { sides, matches } = await resultsOf(supabase, matchdayId)
@@ -1615,6 +1653,181 @@ async function scoresOf(supabase: Client, matchdayId: string): Promise<Map<Entry
     .eq('matchday_id', matchdayId)
   if (error) throw new EdgeError(`No se pudieron leer los pinos: ${error.message}`)
   return new Map((data ?? []).map((row) => [row.entry_id, row.score]))
+}
+
+/**
+ * Cierra una fecha por equipos: cada jugador del plantel cobra ganar, empatar
+ * o perder según su equipo (`computeTeamAwards`), y los invitados no cobran.
+ * `close_matchday` (0136) vuelve a verificar el resultado, el empate y que
+ * cada punto salga de ahí.
+ */
+async function closeTeamsMatchday(
+  supabase: Client,
+  matchday: MatchdayRow,
+  config: SeasonConfig,
+  guestIds: EntryId[],
+): Promise<void> {
+  const score = await matchdayTeamScoreOf(supabase, matchday.id)
+  if (score === null) throw new EdgeError('Falta cargar el resultado de los equipos.')
+  if (score.A === score.B && !matchday.allows_draw) throw new EdgeError('Esta fecha no admite empate.')
+  const teams = await matchdayTeamsOf(supabase, matchday.id)
+  const awards = computeTeamAwards(teams, score, guestIds, teamPointsOf(config))
+  const { error } = await supabase.rpc('close_matchday', {
+    p_matchday: matchday.id,
+    p_awards: awards as unknown as Json,
+  })
+  if (error !== null) throw new EdgeError(error.message)
+}
+
+/** Los equipos se tocan sólo en una fecha por equipos en armado. La guarda de verdad es `matchday_team_members_write` (0133). */
+function assertTeamsDraft(matchday: MatchdayRow): void {
+  if (!isTeamsFecha(matchday)) throw new EdgeError('Esta fecha no se juega por equipos.')
+  if (matchday.status !== 'DRAFT') throw new EdgeError('Los equipos sólo se cambian con la fecha en armado.')
+}
+
+/**
+ * Propone equipos parejos ("Armar equipos" y "Volver a armar"): reemplaza los
+ * que hubiera. Los presentes del plantel van ordenados por la tabla de la
+ * temporada y se reparten en serpiente (`splitTeams`); si nadie tiene puntos
+ * todavía (la primera fecha), el orden es al azar, y el azar se sortea acá
+ * porque `core/` no lo tiene. Los invitados de la fecha van al equipo con
+ * menos jugadores.
+ *
+ * ponytail: borra y vuelve a insertar sin transacción. Si el insert falla la
+ * fecha queda sin equipos, en armado, y se vuelve a armar; si molesta, pasarlo
+ * a una función `security definer`.
+ */
+export async function proposeTeams(
+  supabase: Client,
+  matchdayId: string,
+  random: () => number = Math.random,
+): Promise<Teams> {
+  const { matchday, config, seedOrder, awardsByMatchday, snapshot, guests } = await matchdayContextFor(
+    supabase,
+    matchdayId,
+  )
+  assertTeamsDraft(matchday)
+
+  const present = await playingEntryIds(supabase, matchdayId, matchday.discipline_id)
+  const playing = new Set(present)
+  // `computeRanking` ya devuelve la tabla en orden: puntos, y el snapshot para los empates.
+  const byTable = computeRanking(awardsByMatchday, seedOrder, config, snapshot).filter((row) =>
+    playing.has(row.entryId),
+  )
+  const ordered = byTable.some((row) => row.points > 0) ? byTable.map((row) => row.entryId) : shuffled(present, random)
+  const teams = splitTeams(
+    ordered,
+    guests.map((guest) => guest.entryId),
+  )
+
+  const { error: deleteError } = await supabase.from('matchday_team_members').delete().eq('matchday_id', matchdayId)
+  if (deleteError) throw new EdgeError(`No se pudieron borrar los equipos: ${deleteError.message}`)
+  const rows = (['A', 'B'] as const).flatMap((team) =>
+    teams[team].map((entryId) => ({ matchday_id: matchdayId, entry_id: entryId, season_id: matchday.season_id, team })),
+  )
+  if (rows.length > 0) {
+    const { error } = await supabase.from('matchday_team_members').insert(rows)
+    if (error) throw new EdgeError(`No se pudieron guardar los equipos: ${error.message}`)
+  }
+  return teams
+}
+
+/** Pasa a un jugador (o invitado) al otro equipo. */
+export async function moveToOtherTeam(supabase: Client, matchdayId: string, entryId: string): Promise<void> {
+  assertTeamsDraft(await requireMatchday(supabase, matchdayId))
+  const { data, error: readError } = await supabase
+    .from('matchday_team_members')
+    .select('team')
+    .eq('matchday_id', matchdayId)
+    .eq('entry_id', entryId)
+    .maybeSingle()
+  if (readError) throw new EdgeError(`No se pudieron leer los equipos: ${readError.message}`)
+  if (data === null) throw new EdgeError('Ese jugador no está en ningún equipo.')
+
+  // `count: 'exact'` por lo mismo que `setMatchdayDate`: a quien no organiza,
+  // RLS le actualiza cero filas sin error.
+  const { error, count } = await supabase
+    .from('matchday_team_members')
+    .update({ team: data.team === 'A' ? 'B' : 'A' }, { count: 'exact' })
+    .eq('matchday_id', matchdayId)
+    .eq('entry_id', entryId)
+  if (error !== null) throw new EdgeError(`No se pudo mover al jugador: ${error.message}`)
+  if (count === 0) {
+    throw new EdgeError('No se pudo mover al jugador: sólo puede hacerlo quien organiza, con la fecha en armado.')
+  }
+}
+
+/**
+ * Suma un invitado a un equipo: un asiento GUEST de la fecha (`addGuest`, el
+ * mismo de pádel) y su fila en el equipo. Juega pero no cobra. Devuelve su `entry_id`.
+ */
+export async function addTeamGuest(
+  supabase: Client,
+  matchdayId: string,
+  team: Team,
+  displayName: string,
+): Promise<string> {
+  const matchday = await requireMatchday(supabase, matchdayId)
+  assertTeamsDraft(matchday)
+  const entryId = await addGuest(supabase, matchdayId, { displayName })
+  const { error } = await supabase
+    .from('matchday_team_members')
+    .insert({ matchday_id: matchdayId, entry_id: entryId, season_id: matchday.season_id, team })
+  if (error !== null) {
+    // Sin equipo, el asiento no tiene dónde jugar: se saca para no dejarlo suelto.
+    await removeGuest(supabase, entryId)
+    throw new EdgeError(`No se pudo sumar el invitado: ${error.message}`)
+  }
+  return entryId
+}
+
+/** Saca a un invitado de la fecha: su fila en el equipo y su asiento GUEST. */
+export async function removeTeamGuest(supabase: Client, matchdayId: string, entryId: string): Promise<void> {
+  assertTeamsDraft(await requireMatchday(supabase, matchdayId))
+  if (!(await guestsOf(supabase, matchdayId)).some((guest) => guest.entryId === entryId)) {
+    throw new EdgeError('Ese invitado no es de esta fecha.')
+  }
+  const { error } = await supabase
+    .from('matchday_team_members')
+    .delete()
+    .eq('matchday_id', matchdayId)
+    .eq('entry_id', entryId)
+  if (error !== null) throw new EdgeError(`No se pudo sacar al invitado: ${error.message}`)
+  await removeGuest(supabase, entryId)
+}
+
+/**
+ * Guarda los goles de los dos equipos; reemplaza los que hubiera. Los chequeos
+ * de acá son para el mensaje; la guarda de verdad es
+ * `matchday_team_scores_write` (0134): fecha por equipos EN JUEGO, y quien
+ * organiza o el plantel con "los jugadores cargan" prendido.
+ */
+export async function saveTeamScore(supabase: Client, matchdayId: string, score: TeamScore): Promise<void> {
+  const problem = teamGoalsError(score.A) ?? teamGoalsError(score.B)
+  if (problem !== null) throw new EdgeError(problem)
+  const matchday = await requireMatchday(supabase, matchdayId)
+  if (!isTeamsFecha(matchday)) throw new EdgeError('Esta fecha no se juega por equipos.')
+  if (matchday.status !== 'OPEN') throw new EdgeError('El resultado se carga con la fecha en juego.')
+  if (score.A === score.B && !matchday.allows_draw) throw new EdgeError('Esta fecha no admite empate.')
+
+  const updatedAt = new Date().toISOString()
+  const { error } = await supabase.from('matchday_team_scores').upsert(
+    (['A', 'B'] as const).map((team) => ({
+      matchday_id: matchdayId,
+      team,
+      season_id: matchday.season_id,
+      goals: score[team],
+      updated_at: updatedAt,
+    })),
+    { onConflict: 'matchday_id,team' },
+  )
+  if (error !== null) {
+    throw new EdgeError(
+      error.code === '42501'
+        ? 'No se pudo guardar el resultado: no podés cargar en esta fecha.'
+        : `No se pudo guardar el resultado: ${error.message}`,
+    )
+  }
 }
 
 /**

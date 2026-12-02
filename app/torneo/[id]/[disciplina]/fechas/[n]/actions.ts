@@ -2,12 +2,13 @@
 
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
-import type { DisciplineId, MatchdayFormatSetting, MatchFormatOwn, SetScore } from '@/core'
+import type { DisciplineId, MatchdayFormatSetting, MatchFormatOwn, SetScore, Team, TeamScore } from '@/core'
 import { EdgeError } from '@/db/errors'
 import { promoteGuest } from '@/db/entries'
 import {
   addGuest,
   addLooseGuestSeat,
+  addTeamGuest,
   advancePhase,
   cancelMatchday,
   clearPairs,
@@ -16,14 +17,18 @@ import {
   generateMastersPairs,
   generatePairs,
   lockPair,
+  moveToOtherTeam,
   nameGuest,
   openMatchday,
+  proposeTeams,
   redraftMatchday,
   removeGuest,
   removeLooseGuestSeat,
+  removeTeamGuest,
   reopenMatchday,
   saveResult,
   saveScore,
+  saveTeamScore,
   seedAttendances,
   setAttendance,
   setMatchdayDate,
@@ -282,6 +287,18 @@ export async function saveMatchdayScore(
   })
 }
 
+/** Los goles de los dos equipos en una fecha por equipos (odd/tasks/equipos.md). `saveTeamScore` reemplaza los anteriores. */
+export async function saveTheTeamScore(
+  seasonId: string,
+  matchdayNumber: number,
+  matchdayId: string,
+  score: TeamScore,
+): Promise<WriteResult> {
+  return onMatchday(seasonId, matchdayNumber, async (supabase) => {
+    await saveTeamScore(supabase, matchdayId, score)
+  })
+}
+
 /** `OPEN → CLOSED`, con los puntos congelados. Es lo que escribe la historia. */
 export async function closeTheMatchday(
   seasonId: string,
@@ -497,6 +514,59 @@ export async function drawPairs(
 ): Promise<WriteResult> {
   return inDraft(seasonId, matchdayId, matchdayNumber, async (supabase) => {
     await generatePairs(supabase, matchdayId)
+  })
+}
+
+/**
+ * "Armar equipos" y "Volver a armar" (odd/tasks/equipos.md): `proposeTeams`
+ * reemplaza los que hubiera. Cambiar quién viene no los toca —`toggleAttendance`
+ * no sabe de equipos—: la pantalla avisa y `open_matchday` no abre hasta que
+ * se vuelvan a armar.
+ */
+export async function proposeTheTeams(
+  seasonId: string,
+  matchdayId: string,
+  matchdayNumber: number,
+): Promise<WriteResult> {
+  return inDraft(seasonId, matchdayId, matchdayNumber, async (supabase) => {
+    await proposeTeams(supabase, matchdayId)
+  })
+}
+
+/** Tocar a alguien de un equipo lo pasa al otro. */
+export async function moveToTheOtherTeam(
+  seasonId: string,
+  matchdayId: string,
+  matchdayNumber: number,
+  entryId: string,
+): Promise<WriteResult> {
+  return inDraft(seasonId, matchdayId, matchdayNumber, async (supabase) => {
+    await moveToOtherTeam(supabase, matchdayId, entryId)
+  })
+}
+
+/** Un invitado con nombre, directo a un equipo: juega pero no suma puntos. */
+export async function addGuestToTeam(
+  seasonId: string,
+  matchdayId: string,
+  matchdayNumber: number,
+  team: Team,
+  displayName: string,
+): Promise<WriteResult> {
+  return inDraft(seasonId, matchdayId, matchdayNumber, async (supabase) => {
+    await addTeamGuest(supabase, matchdayId, team, displayName)
+  })
+}
+
+/** Saca a un invitado de su equipo y de la fecha. */
+export async function removeTheTeamGuest(
+  seasonId: string,
+  matchdayId: string,
+  matchdayNumber: number,
+  entryId: string,
+): Promise<WriteResult> {
+  return inDraft(seasonId, matchdayId, matchdayNumber, async (supabase) => {
+    await removeTeamGuest(supabase, matchdayId, entryId)
   })
 }
 

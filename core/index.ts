@@ -133,10 +133,11 @@ export {
 //── Una fecha por equipos (odd/tasks/equipos.md): dos equipos, un partido ────
 // `db/matchday.ts` arma los equipos con `splitTeams` y cierra con
 // `computeTeamAwards`; `close_matchday` (0136) verifica lo mismo en SQL.
-export type { Team, Teams, TeamScore } from './teams'
+export type { Team, Teams, TeamResult, TeamScore } from './teams'
 export {
   splitTeams,
   computeTeamAwards,
+  teamTallies,
   teamPointsOf,
   teamPointsErrors,
   teamGoalsError,

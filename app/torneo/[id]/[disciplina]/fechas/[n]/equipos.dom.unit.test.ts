@@ -1,0 +1,266 @@
+// @vitest-environment jsdom
+//
+// El armado y la carga de una fecha por equipos (odd/tasks/equipos.md): armar y volver a armar,
+// tocar a alguien para pasarlo al otro equipo, sumar y sacar invitados, el aviso cuando cambió
+// quién viene, abrir con el error a la vista, y los goles de cada equipo. jsdom porque todo esto
+// pasa al tocar.
+import { act, createElement } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { WriteResult } from './actions'
+import type { SeatVM } from './armado-state'
+import { CierreFecha } from './carga'
+import { ArmadoEquipos, ResultadoEquipos } from './equipos'
+import type { EquiposVM } from './equipos-state'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const ok = async (..._args: unknown[]): Promise<WriteResult> => ({ ok: true })
+const acciones = vi.hoisted(() => ({
+  proposeTheTeams: vi.fn(),
+  moveToTheOtherTeam: vi.fn(),
+  addGuestToTeam: vi.fn(),
+  removeTheTeamGuest: vi.fn(),
+  confirmMatchday: vi.fn(),
+  toggleAttendance: vi.fn(),
+  saveTheTeamScore: vi.fn(),
+  cancelTheMatchday: vi.fn(),
+  closeTheMatchday: vi.fn(),
+  redraftTheMatchday: vi.fn(),
+  reopenTheMatchday: vi.fn(),
+}))
+vi.mock('./actions', () => acciones)
+
+const miembro = (entryId: string, guest = false) => ({ entryId, name: guest ? 'Tío' : `Jugador ${entryId}`, guest, vos: false })
+const SEATS: SeatVM[] = ['a', 'b', 'c'].map((entryId) => ({ entryId, name: `Jugador ${entryId}`, playing: true }))
+const ARMADOS: EquiposVM = { A: [miembro('a'), miembro('g', true)], B: [miembro('b'), miembro('c')] }
+
+let host: HTMLDivElement
+let root: Root
+
+beforeEach(() => {
+  for (const accion of Object.values(acciones)) accion.mockReset().mockImplementation(ok)
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+})
+
+async function armado(equipos: EquiposVM = ARMADOS, seats: SeatVM[] = SEATS): Promise<void> {
+  await act(async () => {
+    root.render(
+      createElement(ArmadoEquipos, {
+        seasonId: 's1',
+        matchdayId: 'm1',
+        disciplina: 'futbol',
+        matchdayNumber: 3,
+        seats,
+        equipos,
+      }),
+    )
+  })
+}
+
+/** El botón por su texto, o por su nombre accesible cuando lo tiene (`aria-label`). */
+const boton = (texto: string) =>
+  [...host.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent) === texto) as
+    | HTMLButtonElement
+    | undefined
+const columna = (equipo: 'A' | 'B') => host.querySelector(`[aria-label="Equipo ${equipo}"]`) as HTMLElement
+
+async function tocar(element: Element | undefined | null): Promise<void> {
+  await act(async () => {
+    ;(element as HTMLElement).click()
+  })
+}
+
+async function tipear(input: HTMLInputElement, value: string): Promise<void> {
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+    setter?.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+describe('armar los equipos', () => {
+  it('sin equipos: "Armar equipos" los propone', async () => {
+    await armado({ A: [], B: [] })
+    expect(boton('Volver a armar')).toBeUndefined()
+    await tocar(boton('Armar equipos'))
+    expect(acciones.proposeTheTeams).toHaveBeenCalledWith('s1', 'm1', 3)
+  })
+
+  it('con equipos: "Volver a armar", y las dos columnas con sus nombres', async () => {
+    await armado()
+    expect(boton('Armar equipos')).toBeUndefined()
+    await tocar(boton('Volver a armar'))
+    expect(acciones.proposeTheTeams).toHaveBeenCalledWith('s1', 'm1', 3)
+    expect(columna('A').textContent).toContain('Equipo A')
+    expect(columna('A').textContent).toContain('Jugador a')
+    expect(columna('B').textContent).toContain('Jugador b')
+    expect(columna('B').textContent).toContain('Jugador c')
+  })
+
+  it('tocar a alguien lo pasa al otro equipo, sin esperar a la base', async () => {
+    // En vuelo: lo que se ve es el cambio optimista. Al volver, manda lo que revalida el servidor.
+    // Se suelta al final: React enreda las transiciones en vuelo, y una colgada trabaría los tests siguientes.
+    let soltar: (result: WriteResult) => void = () => {}
+    acciones.moveToTheOtherTeam.mockReturnValueOnce(new Promise<WriteResult>((resolve) => (soltar = resolve)))
+    await armado()
+    await tocar(boton('Pasar a Jugador a al equipo B'))
+    expect(acciones.moveToTheOtherTeam).toHaveBeenCalledWith('s1', 'm1', 3, 'a')
+    expect(columna('B').textContent).toContain('Jugador a')
+    expect(columna('A').textContent).not.toContain('Jugador a')
+    await act(async () => soltar({ ok: true }))
+  })
+
+  it('cada jugador es un blanco de 44 px o más', async () => {
+    await armado()
+    expect(boton('Pasar a Jugador b al equipo A')?.className).toMatch(/min-h-\[(4[4-9]|[5-9]\d)px\]/)
+  })
+
+  it('el error de mover queda a la vista', async () => {
+    acciones.moveToTheOtherTeam.mockResolvedValueOnce({ ok: false, error: 'No se pudo mover al jugador.' })
+    await armado()
+    await tocar(boton('Pasar a Jugador a al equipo B'))
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('No se pudo mover al jugador.')
+  })
+})
+
+describe('invitados', () => {
+  it('el invitado va marcado y se saca', async () => {
+    await armado()
+    expect(columna('A').textContent).toContain('invitado')
+    await tocar(boton('Sacar a Tío'))
+    expect(acciones.removeTheTeamGuest).toHaveBeenCalledWith('s1', 'm1', 3, 'g')
+  })
+
+  it('se suma con un nombre a un equipo; sin nombre no', async () => {
+    await armado()
+    expect(boton('Sumar al B')?.disabled).toBe(true)
+    await tipear(host.querySelector('input[aria-label="Nombre del invitado"]') as HTMLInputElement, ' Primo ')
+    await tocar(boton('Sumar al B'))
+    expect(acciones.addGuestToTeam).toHaveBeenCalledWith('s1', 'm1', 3, 'B', 'Primo')
+  })
+})
+
+describe('cambió quién viene', () => {
+  it('alguien que viene y no tiene equipo: la línea para volver a armar', async () => {
+    await armado(ARMADOS, [...SEATS, { entryId: 'd', name: 'Jugador d', playing: true }])
+    expect(host.textContent).toContain('Cambió quién viene: volvé a armar los equipos.')
+  })
+
+  it('alguien de un equipo que ya no viene: la misma línea', async () => {
+    await armado(ARMADOS, SEATS.map((seat) => (seat.entryId === 'c' ? { ...seat, playing: false } : seat)))
+    expect(host.textContent).toContain('Cambió quién viene: volvé a armar los equipos.')
+  })
+
+  it('al día: sin la línea', async () => {
+    await armado()
+    expect(host.textContent).not.toContain('Cambió quién viene')
+  })
+})
+
+describe('abrir la fecha', () => {
+  it('abre con los dos equipos, y el error de la base queda a la vista', async () => {
+    acciones.confirmMatchday.mockResolvedValueOnce({ ok: false, error: 'Volvé a armar los equipos: Jugador d viene y no está en ninguno.' })
+    await armado()
+    await tocar(boton('Abrir la fecha'))
+    expect(acciones.confirmMatchday).toHaveBeenCalledWith('s1', 'm1', 3)
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+      'Volvé a armar los equipos: Jugador d viene y no está en ninguno.',
+    )
+  })
+
+  it('sin equipos no se puede abrir', async () => {
+    await armado({ A: [], B: [] })
+    expect(boton('Abrir la fecha')?.disabled).toBe(true)
+  })
+})
+
+describe('el resultado', () => {
+  async function resultado(score: { A: number; B: number } | null = null): Promise<void> {
+    await act(async () => {
+      root.render(createElement(ResultadoEquipos, { seasonId: 's1', matchdayId: 'm1', matchdayNumber: 3, score }))
+    })
+  }
+  const goles = (equipo: 'A' | 'B') => host.querySelector(`input[aria-label="Goles del equipo ${equipo}"]`) as HTMLInputElement
+
+  it('los goles de cada equipo, en campos numéricos de 16 px o más, con lo ya cargado', async () => {
+    await resultado({ A: 4, B: 2 })
+    expect(goles('A').value).toBe('4')
+    expect(goles('B').value).toBe('2')
+    expect(goles('A').getAttribute('inputmode')).toBe('numeric')
+    expect(goles('A').className).toMatch(/text-\[(1[6-9]|[2-9]\d)px\]/)
+  })
+
+  it('guardar manda los dos', async () => {
+    await resultado()
+    await tipear(goles('A'), '5')
+    await tipear(goles('B'), '3')
+    await tocar(boton('Guardar resultado'))
+    expect(acciones.saveTheTeamScore).toHaveBeenCalledWith('s1', 3, 'm1', { A: 5, B: 3 })
+    expect(host.textContent).toContain('Guardado')
+  })
+
+  it('con un equipo vacío o algo que no son goles no se guarda', async () => {
+    await resultado()
+    await tipear(goles('A'), '5')
+    expect(boton('Guardar resultado')?.disabled).toBe(true)
+    await tipear(goles('B'), 'x')
+    expect(boton('Guardar resultado')?.disabled).toBe(true)
+    expect(host.textContent).toContain('Sólo números.')
+  })
+
+  it('el rechazo de la base queda a la vista', async () => {
+    acciones.saveTheTeamScore.mockResolvedValueOnce({ ok: false, error: 'Esta fecha no admite empate.' })
+    await resultado()
+    await tipear(goles('A'), '2')
+    await tipear(goles('B'), '2')
+    await tocar(boton('Guardar resultado'))
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Esta fecha no admite empate.')
+  })
+})
+
+describe('cerrar la fecha', () => {
+  async function cierre(remaining: number): Promise<void> {
+    await act(async () => {
+      root.render(
+        createElement(CierreFecha, {
+          context: { seasonId: 's1', matchdayId: 'm1', disciplina: 'futbol', matchdayNumber: 3, format: {} as never, unit: 'goles' },
+          status: 'OPEN',
+          remaining,
+          total: 1,
+          canReopen: false,
+          loadedResults: 1 - remaining,
+          equipos: true,
+        }),
+      )
+    })
+  }
+
+  it('sin el resultado: "Falta el resultado" y apagado', async () => {
+    await cierre(1)
+    expect(host.textContent).toContain('Falta el resultado')
+    expect(boton('Cerrar la fecha')?.disabled).toBe(true)
+  })
+
+  it('con el resultado cierra, y el error de la base queda a la vista', async () => {
+    acciones.closeTheMatchday.mockResolvedValueOnce({ ok: false, error: 'Falta cargar el resultado de los equipos.' })
+    await cierre(0)
+    expect(host.textContent).toContain('Resultado cargado')
+    await tocar(boton('Cerrar la fecha'))
+    expect(acciones.closeTheMatchday).toHaveBeenCalledWith('s1', 'm1', 3)
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Falta cargar el resultado de los equipos.')
+  })
+
+  it('volver al armado avisa que el resultado se guarda', async () => {
+    await cierre(0)
+    await tocar(boton('Volver al armado'))
+    expect(host.textContent).toContain('El resultado cargado se guarda.')
+  })
+})

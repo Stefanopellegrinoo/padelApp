@@ -11,7 +11,7 @@
  * tres; y llamaba `games` a lo que en FIFA son goles.
  */
 
-import { members, sameSide, type Award, type MatchFormat, type MatchResult, type Side } from '@/core'
+import { members, sameSide, type Award, type MatchFormat, type MatchResult, type Side, type TeamScore } from '@/core'
 
 /**
  * Partidos ganados–(empatados)–perdidos y diferencia de la unidad que
@@ -103,5 +103,17 @@ export function rankingChampion(
   return {
     names: first.map((entryId) => nameById.get(entryId) ?? '?').join(' y '),
     record: score === undefined ? '' : `${score} ${unit}`,
+  }
+}
+
+/**
+ * El resultado de una fecha por equipos (odd/tasks/equipos.md): quién ganó, o
+ * "Empate", y el marcador "A 5 – 3 B". No hay un campeón que nombrar: ganó un
+ * equipo entero. Lo usan la lista, la fecha cerrada e Inicio.
+ */
+export function teamsResult(score: TeamScore): { names: string; record: string } {
+  return {
+    names: score.A === score.B ? 'Empate' : `Ganó el equipo ${score.A > score.B ? 'A' : 'B'}`,
+    record: `A ${score.A} – ${score.B} B`,
   }
 }

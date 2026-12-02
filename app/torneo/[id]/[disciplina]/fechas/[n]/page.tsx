@@ -33,6 +33,7 @@ import {
   type Side,
   type SideSize,
   type SideStanding,
+  type Teams,
 } from '@/core'
 import {
   attendancesOf,
@@ -40,6 +41,8 @@ import {
   entriesOf,
   matchdayDetail,
   matchdayScoresOf,
+  matchdayTeamScoreOf,
+  matchdayTeamsOf,
   myEntryId,
   pairLocksOf,
   seasonHeader,
@@ -69,6 +72,9 @@ import {
 import { CierreFecha, Rayitas, type ParteVM } from './carga'
 import { marcadorDeTarjeta } from './carga-state'
 import { ArmadoPinos, CargaDePinos, TablaDePinos } from './pinos'
+import { ArmadoEquipos, Equipos, ResultadoEquipos } from './equipos'
+import type { EquiposVM } from './equipos-state'
+import { teamsResult } from '../campeon-de-la-fecha'
 import type { ConvocatoriaProps } from './convocatoria'
 import { Anotarse } from './anotarse'
 import { tablaDePinos, type JugadorPinosVM } from './pinos-state'
@@ -197,6 +203,8 @@ export default async function FechaDetailPage({ params }: PageProps) {
   const isMasters = matchday.kind === 'MASTERS'
   // Bowling (S4): una fecha sin partidos. Su armado, su carga y su tabla son otros, y viven en `pinos.tsx`.
   const isRanking = matchday.formato.kind === 'RANKING'
+  // Fútbol y básquet (odd/tasks/equipos.md): dos equipos y un resultado, en `equipos.tsx`.
+  const isTeams = matchday.formato.kind === 'TEAMS'
 
   // "Reabrir fecha" aparece sólo donde `reopen_matchday` va a decir que sí, y
   // eso son DOS de sus guardas, no una:
@@ -373,6 +381,109 @@ export default async function FechaDetailPage({ params }: PageProps) {
     )
   }
 
+  // Los equipos, dibujables: primero el plantel en su orden y después los
+  // invitados. `matchdayTeamsOf` los trae por `entry_id`.
+  const orderOf = new Map(entries.map((entry) => [entry.id, (entry.kind === 'GUEST' ? entries.length : 0) + entry.seedPosition]))
+  const guestIds = new Set(entries.filter((entry) => entry.kind === 'GUEST').map((entry) => entry.id))
+  const equiposOf = (teams: Teams, pts?: (entryId: string) => string): EquiposVM => {
+    const team = (ids: string[]) =>
+      [...ids]
+        .sort((a, b) => (orderOf.get(a) ?? 0) - (orderOf.get(b) ?? 0))
+        .map((entryId) => ({
+          entryId,
+          name: nameOf.get(entryId) ?? '?',
+          guest: guestIds.has(entryId),
+          vos: entryId === me,
+          ...(pts !== undefined && !guestIds.has(entryId) ? { pts: pts(entryId) } : {}),
+        }))
+    return { A: team(teams.A), B: team(teams.B) }
+  }
+
+  if (isTeams && matchday.status === 'DRAFT' && header.isAdmin) {
+    const [attendances, teams, convocatoria] = await Promise.all([
+      attendancesOf(supabase, matchday.id),
+      matchdayTeamsOf(supabase, matchday.id),
+      convocatoriaOf(),
+    ])
+    body = (
+      <ArmadoEquipos
+        convocatoria={convocatoria}
+        seasonId={seasonId}
+        matchdayId={matchday.id}
+        disciplina={disciplina}
+        matchdayNumber={matchday.number}
+        seats={squadSeats(attendances)}
+        equipos={equiposOf(teams)}
+      />
+    )
+  }
+
+  if (isTeams && matchday.status !== 'DRAFT') {
+    const status = matchday.status
+    const [teams, score, frozen] = await Promise.all([
+      matchdayTeamsOf(supabase, matchday.id),
+      matchdayTeamScoreOf(supabase, matchday.id),
+      // Lo que la fecha repartió, congelado: los del equipo que perdió con 0 no tienen fila.
+      status === 'CLOSED' ? frozenPointsOf(supabase, matchday.id) : Promise.resolve(new Map<string, FrozenAward>()),
+    ])
+    // Cargar: quien organiza, o el plantel con "los jugadores cargan" prendido (0134, `matchday_team_scores_write`).
+    const canLoad = (header.isAdmin || header.playersCanScore) && status === 'OPEN'
+    const base = disciplineOf(header, matchday.disciplineId).config
+    const resultado = score === null ? null : teamsResult(score)
+    const equipos = equiposOf(
+      teams,
+      status === 'CLOSED' ? (entryId) => `${frozen.get(entryId)?.points ?? 0} pts` : undefined,
+    )
+
+    body = (
+      <div className="flex flex-col gap-7">
+        {resultado !== null && (
+          <section className="rounded-block bg-surface p-5 text-center">
+            <p className="font-cond text-[56px] leading-none">{resultado.record}</p>
+            {/* Quién ganó se dice al cerrar: en juego el resultado todavía se puede corregir. */}
+            {status === 'CLOSED' && <p className="mt-2 text-[19px] font-bold">{resultado.names}</p>}
+          </section>
+        )}
+
+        {canLoad && (
+          <section className="flex flex-col gap-2.5">
+            <h2 className="font-titulo text-[20px]">Resultado</h2>
+            <ResultadoEquipos seasonId={seasonId} matchdayId={matchday.id} matchdayNumber={matchday.number} score={score} />
+          </section>
+        )}
+
+        <section className="flex flex-col gap-3">
+          <h2 className="font-titulo text-[24px]">Equipos</h2>
+          <Equipos equipos={equipos} />
+          <p className="text-[15px] text-muted">
+            {status === 'OPEN'
+              ? 'Los puntos se reparten al cerrar la fecha. Los invitados no suman.'
+              : 'Los invitados no suman puntos.'}
+          </p>
+        </section>
+
+        {header.isAdmin && (
+          <CierreFecha
+            context={{
+              seasonId,
+              matchdayId: matchday.id,
+              disciplina,
+              matchdayNumber: matchday.number,
+              format: base.matchFormat,
+              unit: unitOf(discipline.kind, base.matchFormat),
+            }}
+            status={status}
+            remaining={score === null ? 1 : 0}
+            total={1}
+            canReopen={isLastClosed}
+            loadedResults={score === null ? 0 : 1}
+            equipos
+          />
+        )}
+      </div>
+    )
+  }
+
   if (isMasters && matchday.status === 'DRAFT' && header.isAdmin) {
     const seedOrder = entries
       .filter((entry) => entry.kind === 'SQUAD')
@@ -411,7 +522,7 @@ export default async function FechaDetailPage({ params }: PageProps) {
   // El armado es del admin y de nadie más: el kicker dice "sólo vos la ves" y
   // `attendances_write` no deja tildar a nadie que no sea admin. Un jugador que
   // llegue a esta URL ve la tarjeta de arriba, que es la verdad para él.
-  if (!isMasters && !isRanking && matchday.status === 'DRAFT' && header.isAdmin) {
+  if (!isMasters && !isRanking && !isTeams && matchday.status === 'DRAFT' && header.isAdmin) {
     const [attendances, detail, locks, lastHistory, beforeLastHistory, { fixedTeams }, convocatoria] = await Promise.all([
       attendancesOf(supabase, matchday.id),
       matchdayDetail(supabase, matchday.id),
@@ -609,7 +720,7 @@ export default async function FechaDetailPage({ params }: PageProps) {
     )
   }
 
-  if (!isRanking && matchday.status !== 'DRAFT') {
+  if (!isRanking && !isTeams && matchday.status !== 'DRAFT') {
     const status = matchday.status
     // Mismo cierre que arriba (Masters): la config es de la disciplina de
     // ESTA fecha, no la [0] de la temporada. Y a cuánto se juega ESTA fecha

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { defaultConfig, groupPhaseMatches, pair, SPORTS, type MatchFormat, type MatchResult, type Side } from '@/core'
-import { championRecord, rankingChampion } from './campeon-de-la-fecha'
+import { championRecord, rankingChampion, teamsResult } from './campeon-de-la-fecha'
 
 /**
  * La marca del campeón en la lista de fechas.
@@ -167,5 +167,19 @@ describe('rankingChampion: el ganador de una fecha por pinos (bowling, S4)', () 
 
   it('sin awards no hay ganador', () => {
     expect(rankingChampion([], new Map(), names, 'pinos')).toBeNull()
+  })
+})
+
+describe('teamsResult: el resultado de una fecha por equipos (odd/tasks/equipos.md)', () => {
+  it('gana A', () => {
+    expect(teamsResult({ A: 5, B: 3 })).toEqual({ names: 'Ganó el equipo A', record: 'A 5 – 3 B' })
+  })
+
+  it('gana B', () => {
+    expect(teamsResult({ A: 0, B: 2 })).toEqual({ names: 'Ganó el equipo B', record: 'A 0 – 2 B' })
+  })
+
+  it('empate', () => {
+    expect(teamsResult({ A: 1, B: 1 })).toEqual({ names: 'Empate', record: 'A 1 – 1 B' })
   })
 })

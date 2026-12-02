@@ -1,3 +1,4 @@
+import type { PlayerTally } from './playerstats'
 import type { Award, EntryId, SeasonConfig, TeamPoints } from './types'
 
 /**
@@ -18,6 +19,12 @@ export interface Teams {
 export interface TeamScore {
   A: number
   B: number
+}
+
+/** Una fecha por equipos cerrada: quién jugó en cada uno y los goles. */
+export interface TeamResult {
+  teams: Teams
+  score: TeamScore
 }
 
 /** Ganar 3, empatar 1, perder 0: lo que rige si la disciplina no dice otra cosa. */
@@ -96,4 +103,37 @@ export function computeTeamAwards(
       .filter((entryId) => !isGuest.has(entryId))
       .map((entryId) => ({ entryId, position, points: value, lines: [{ reason, points: value }] }))
   })
+}
+
+/**
+ * El récord de cada jugador del plantel con los resultados de su equipo, con
+ * la forma de `tallyPlayers` (`core/playerstats.ts`) para que el perfil y las
+ * estadísticas lo lean igual: cada fecha es un partido, los goles de su
+ * equipo van a favor. Una fila por jugador de `squad`, en ese orden; los
+ * invitados no tienen fila.
+ */
+export function teamTallies(results: readonly TeamResult[], squad: readonly EntryId[]): PlayerTally[] {
+  const tallies = new Map<EntryId, PlayerTally>(
+    squad.map((entryId) => [
+      entryId,
+      { entryId, matchesPlayed: 0, matchesWon: 0, matchesDrawn: 0, gamesFor: 0, gamesAgainst: 0, matchdaysPlayed: 0 },
+    ]),
+  )
+  for (const { teams, score } of results) {
+    for (const team of ['A', 'B'] as const) {
+      const mine = score[team]
+      const theirs = score[team === 'A' ? 'B' : 'A']
+      for (const entryId of teams[team]) {
+        const tally = tallies.get(entryId)
+        if (tally === undefined) continue
+        tally.matchesPlayed++
+        tally.matchdaysPlayed++
+        if (mine > theirs) tally.matchesWon++
+        else if (mine === theirs) tally.matchesDrawn++
+        tally.gamesFor += mine
+        tally.gamesAgainst += theirs
+      }
+    }
+  }
+  return [...tallies.values()]
 }

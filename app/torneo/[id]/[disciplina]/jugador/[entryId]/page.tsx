@@ -11,17 +11,20 @@ import {
   snapshotForMatchday,
   sportLabel,
   tallyPlayers,
+  teamTallies,
   titleStreaks,
   unitOf,
   type Award,
   type EntryId,
   type RivalRecord,
   type SeasonConfig,
+  type TeamResult,
 } from '@/core'
 import {
   awardsOf,
   closedHistoryAll,
   closedScoresOf,
+  closedTeamResultsOf,
   entriesOf,
   myEntryId,
   seasonHeader,
@@ -282,13 +285,16 @@ export default async function JugadorPage({ params, searchParams }: PageProps) {
 
   // Bowling (S4): sin partidos. El perfil cuenta pinos en vez de partidos y games.
   const byPins = discipline.formatoDefault.kind === 'RANKING'
-  const [squad, entries, history, awardsByMatchday, viewerEntryId, scoresByMatchday] = await Promise.all([
+  // Fútbol y básquet (odd/tasks/equipos.md): sin partidos guardados; el récord sale del resultado de su equipo.
+  const byTeams = discipline.formatoDefault.kind === 'TEAMS'
+  const [squad, entries, history, awardsByMatchday, viewerEntryId, scoresByMatchday, teamResults] = await Promise.all([
     seasonSquadMembersOf(supabase, seasonId),
     entriesOf(supabase, seasonId, discipline.id),
     closedHistoryAll(supabase, seasonId, discipline.id),
     awardsOf(supabase, seasonId, discipline.id),
     myEntryId(supabase, seasonId),
     byPins ? closedScoresOf(supabase, discipline.id) : Promise.resolve(new Map<number, Map<EntryId, number>>()),
+    byTeams ? closedTeamResultsOf(supabase, discipline.id) : Promise.resolve(new Map<number, TeamResult>()),
   ])
 
   // La identidad se resuelve con el plantel de LA TEMPORADA (C11, verify
@@ -349,7 +355,7 @@ export default async function JugadorPage({ params, searchParams }: PageProps) {
     throw new Error(`unreachable: ${entryId} está en el plantel, computeRanking siempre le arma una fila`)
   }
 
-  const tallies = tallyPlayers(history, seedOrder)
+  const tallies = byTeams ? teamTallies([...teamResults.values()], seedOrder) : tallyPlayers(history, seedOrder)
   const tally = tallies.find((candidate) => candidate.entryId === entryId)
   if (tally === undefined) {
     throw new Error(`unreachable: tallyPlayers siembra una fila por cada jugador del plantel`)
@@ -441,6 +447,15 @@ export default async function JugadorPage({ params, searchParams }: PageProps) {
             <Dato label="Mejor total" value={pins?.best ?? 0} />
             <Dato label={`${unit.charAt(0).toUpperCase()}${unit.slice(1)} totales`} value={pins?.total ?? 0} />
           </>
+        ) : byTeams ? (
+          <>
+            <Dato label="Partidos" value={tally.matchesPlayed} />
+            <Dato label="Ganados" value={tally.matchesWon} />
+            <Dato label="Empatados" value={tally.matchesDrawn} />
+            <Dato label="Perdidos" value={matchesLost - tally.matchesDrawn} />
+            <Dato label="Efectividad" value={`${efectividad}%`} />
+            <Dato label={`Dif. ${unit}`} value={formatSigned(difGames)} />
+          </>
         ) : partidas ? (
           <>
             <Dato label="Partidas" value={`${tally.matchesWon}-${matchesLost - tally.matchesDrawn}`} />
@@ -454,9 +469,14 @@ export default async function JugadorPage({ params, searchParams }: PageProps) {
             <Dato label={`Dif. ${unit}`} value={formatSigned(difGames)} />
           </>
         )}
-        <Dato label="Fechas ganadas" value={fechasGanadas} />
-        <Dato label="Racha de títulos" value={longestStreak} />
-        <Dato label="Fechas jugadas" value={fechasJugadas} />
+        {/* Por equipos, un empate también paga el 1° del día: "Fechas ganadas" y la racha mentirían. */}
+        {!byTeams && (
+          <>
+            <Dato label="Fechas ganadas" value={fechasGanadas} />
+            <Dato label="Racha de títulos" value={longestStreak} />
+            <Dato label="Fechas jugadas" value={fechasJugadas} />
+          </>
+        )}
       </div>
 
       <PuntosPorFecha title="Puntos por fecha" marks={marks} />

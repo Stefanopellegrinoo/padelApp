@@ -84,6 +84,7 @@ function viva(over: Partial<FechaViva> = {}): FechaViva {
     playedOn: '2026-11-18',
     puedeCargar: true,
     signupCap: null,
+    teams: false,
     ...over,
   }
 }
@@ -102,6 +103,17 @@ describe('fechasVivas', () => {
     expect(vivas.map((f) => [f.id, f.slug, f.sport, f.status, f.puedeCargar])).toEqual([
       ['b', 'padel', 'PADEL', 'OPEN', true],
       ['c', 'fifa', 'FIFA', 'DRAFT', true],
+    ])
+  })
+
+  it('marca las fechas por equipos (odd/tasks/equipos.md)', () => {
+    const vivas = fechasVivas(temporada(), [
+      fecha({ id: 'e', status: 'OPEN', formato: { kind: 'TEAMS' } }),
+      fecha({ id: 'p', status: 'OPEN' }),
+    ])
+    expect(vivas.map((f) => [f.id, f.teams])).toEqual([
+      ['e', true],
+      ['p', false],
     ])
   })
 

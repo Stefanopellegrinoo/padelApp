@@ -26,6 +26,7 @@ import type {
   SetScore,
   Side,
   SideSize,
+  TeamResult,
   Teams,
   TeamScore,
 } from '@/core'
@@ -739,6 +740,49 @@ export async function closedScoresOf(
     const bucket = result.get(number)
     if (bucket === undefined) result.set(number, new Map([[row.entry_id, row.score]]))
     else bucket.set(row.entry_id, row.score)
+  }
+  return result
+}
+
+/**
+ * Los resultados de las fechas cerradas de una disciplina por equipos
+ * (odd/tasks/equipos.md), por número de fecha: quién jugó en cada equipo
+ * (invitados incluidos) y los goles. Vacío para una disciplina de partidos, o
+ * para quien no ve la temporada (RLS). Una fecha sin los dos goles no está.
+ */
+export async function closedTeamResultsOf(
+  supabase: Client,
+  disciplineId: DisciplineId,
+): Promise<Map<number, TeamResult>> {
+  const { data: closed, error: closedError } = await supabase
+    .from('matchdays')
+    .select('id, number')
+    .eq('discipline_id', disciplineId)
+    .eq('status', 'CLOSED')
+    .eq('kind', 'REGULAR')
+  if (closedError) throw new EdgeError(`No se pudieron leer las fechas cerradas: ${closedError.message}`)
+  const numberOf = new Map((closed ?? []).map((row) => [row.id, row.number]))
+  const result = new Map<number, TeamResult>()
+  if (numberOf.size === 0) return result
+
+  const ids = [...numberOf.keys()]
+  const [membersResult, scoresResult] = await Promise.all([
+    supabase.from('matchday_team_members').select('matchday_id, entry_id, team').in('matchday_id', ids).order('entry_id'),
+    supabase.from('matchday_team_scores').select('matchday_id, team, goals').in('matchday_id', ids),
+  ])
+  if (membersResult.error) throw new EdgeError(`No se pudieron leer los equipos: ${membersResult.error.message}`)
+  if (scoresResult.error) throw new EdgeError(`No se pudo leer el resultado: ${scoresResult.error.message}`)
+
+  const goals = new Map((scoresResult.data ?? []).map((row) => [`${row.matchday_id}~${row.team}`, row.goals]))
+  for (const [matchdayId, number] of numberOf) {
+    const A = goals.get(`${matchdayId}~A`)
+    const B = goals.get(`${matchdayId}~B`)
+    if (A === undefined || B === undefined) continue
+    const teams: Teams = { A: [], B: [] }
+    for (const row of membersResult.data ?? []) {
+      if (row.matchday_id === matchdayId) teams[row.team === 'A' ? 'A' : 'B'].push(row.entry_id)
+    }
+    result.set(number, { teams, score: { A, B } })
   }
   return result
 }

@@ -31,6 +31,8 @@ export interface FechaViva {
   puedeCargar: boolean
   /** `matchdays.signup_cap`: el cupo de una fecha por link, `null` la de a mano. */
   signupCap: number | null
+  /** Por equipos (fútbol, básquet; odd/tasks/equipos.md): sin partidos, un resultado. */
+  teams: boolean
 }
 
 /** Las fechas sin cerrar de un torneo, de todos sus deportes. */
@@ -54,6 +56,7 @@ export function fechasVivas(header: SeasonHeader, matchdays: readonly MatchdaySu
             playedOn: matchday.playedOn,
             puedeCargar: header.isAdmin || header.playersCanScore,
             signupCap: matchday.signupCap ?? null,
+            teams: matchday.formato.kind === 'TEAMS',
           },
         ],
   )

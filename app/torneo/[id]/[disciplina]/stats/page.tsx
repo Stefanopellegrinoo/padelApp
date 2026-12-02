@@ -10,6 +10,7 @@ import {
   snapshotForMatchday,
   sportLabel,
   tallyPlayers,
+  teamTallies,
   titleStreaks,
   unitOf,
   type Award,
@@ -17,9 +18,18 @@ import {
   type MatchResult,
   type PartnerRecord,
   type PlayedMatchday,
+  type TeamResult,
 } from '@/core'
 import { disciplineConfig } from '@/db/discipline'
-import { awardsOf, closedHistoryAll, closedScoresOf, entriesOf, myEntryId, seasonHeader } from '@/db/read'
+import {
+  awardsOf,
+  closedHistoryAll,
+  closedScoresOf,
+  closedTeamResultsOf,
+  entriesOf,
+  myEntryId,
+  seasonHeader,
+} from '@/db/read'
 import { serverClient } from '@/db/server'
 import { Avatar } from '@/app/ui/avatar'
 import { button } from '@/app/ui/button'
@@ -80,6 +90,16 @@ function evenestMatchday(history: readonly PlayedMatchday[]): number | null {
     if (played.length === 0) continue
     const avgMargin = played.reduce((sum, match) => sum + matchMargin(match), 0) / played.length
     if (best === null || avgMargin < best.avgMargin) best = { number: matchday.number, avgMargin }
+  }
+  return best?.number ?? null
+}
+
+/** Lo mismo con los resultados de una disciplina por equipos: la fecha de menor diferencia de goles. */
+function evenestTeamMatchday(results: ReadonlyMap<number, TeamResult>): number | null {
+  let best: { number: number; margin: number } | null = null
+  for (const [number, { score }] of [...results].sort(([a], [b]) => a - b)) {
+    const margin = Math.abs(score.A - score.B)
+    if (best === null || margin < best.margin) best = { number, margin }
   }
   return best?.number ?? null
 }
@@ -407,13 +427,16 @@ export default async function StatsPage({ params, searchParams }: PageProps) {
 
   // Bowling (S4): sus fechas no tienen partidos. Lo que se cuenta son los pinos.
   const ranking = discipline.formatoDefault.kind === 'RANKING'
-  const [entries, history, awardsByMatchday, viewerEntryId, { fixedTeams }, scoresByMatchday] = await Promise.all([
+  // Fútbol y básquet (odd/tasks/equipos.md): sin partidos guardados; cada fecha es el partido de los dos equipos.
+  const byTeams = discipline.formatoDefault.kind === 'TEAMS'
+  const [entries, history, awardsByMatchday, viewerEntryId, { fixedTeams }, scoresByMatchday, teamResults] = await Promise.all([
     entriesOf(supabase, seasonId, discipline.id),
     closedHistoryAll(supabase, seasonId, discipline.id),
     awardsOf(supabase, seasonId, discipline.id),
     myEntryId(supabase, seasonId),
     disciplineConfig(supabase, discipline.id),
     ranking ? closedScoresOf(supabase, discipline.id) : Promise.resolve(new Map<number, Map<EntryId, number>>()),
+    byTeams ? closedTeamResultsOf(supabase, discipline.id) : Promise.resolve(new Map<number, TeamResult>()),
   ])
   const { config } = discipline
   // Lo que se cuenta en un partido es del deporte (§8): games, goles, puntos.
@@ -471,11 +494,12 @@ export default async function StatsPage({ params, searchParams }: PageProps) {
   const squadSet = new Set(squad)
 
   // ── Del torneo ──────────────────────────────────────────────────────────
-  const totalMatches = history.reduce(
+  const teamScores = [...teamResults.values()].map((result) => result.score)
+  const totalMatches = byTeams ? teamScores.length : history.reduce(
     (sum, matchday) => sum + matchday.matches.filter((match) => match.sets.length > 0).length,
     0,
   )
-  const totalGames = history.reduce(
+  const totalGames = byTeams ? teamScores.reduce((sum, score) => sum + score.A + score.B, 0) : history.reduce(
     (sum, matchday) =>
       sum +
       matchday.matches.reduce(
@@ -489,9 +513,9 @@ export default async function StatsPage({ params, searchParams }: PageProps) {
       sum + matchday.matches.filter((match) => match.sets.length > 0 && matchMargin(match) === 0).length,
     0,
   )
-  const evenestMatchdayNumber = evenestMatchday(history)
+  const evenestMatchdayNumber = byTeams ? evenestTeamMatchday(teamResults) : evenestMatchday(history)
 
-  const tallies = tallyPlayers(history, squad)
+  const tallies = byTeams ? teamTallies([...teamResults.values()], squad) : tallyPlayers(history, squad)
   const talliesByEntry = new Map(tallies.map((tally) => [tally.entryId, tally]))
   const squadTallies = tallies.filter((tally) => squadSet.has(tally.entryId))
 

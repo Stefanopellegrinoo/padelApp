@@ -8,6 +8,7 @@ import {
   attendancesOf,
   entriesOf,
   matchdayDetail,
+  matchdayTeamScoreOf,
   myEntryId,
   mySeasons,
   seasonAwardsOf,
@@ -151,6 +152,7 @@ vi.mock('@/db/read', async (importOriginal) => {
     myEntryId: vi.fn(async () => 'e1'),
     playerNames: vi.fn(async () => new Map([['p-yo', 'Martín Paz']])),
     matchdayDetail: vi.fn(),
+    matchdayTeamScoreOf: vi.fn(async () => null),
     entriesOf: vi.fn(async () => []),
     attendancesOf: vi.fn(async () => new Map()),
   }
@@ -275,6 +277,42 @@ describe('Inicio, la fecha de arriba', () => {
     expect(hero).toContain('4 de 4')
     expect(hero).toContain('Completa')
     expect(hero).not.toContain('Faltan')
+  })
+
+  describe('una fecha por equipos (odd/tasks/equipos.md)', () => {
+    const enJuego = () => [matchday({ id: 'md2', number: 2, status: 'OPEN', formato: { kind: 'TEAMS' } })]
+    const heroDe = (html: string) => html.slice(html.indexOf('<header'), html.indexOf('</header>'))
+
+    it('en juego sin resultado: "Falta el resultado", nunca "0 de 0 cargados"', async () => {
+      vi.mocked(seasonMatchdaysOf).mockResolvedValueOnce(enJuego())
+      vi.mocked(matchdayTeamScoreOf).mockResolvedValueOnce(null)
+      vi.mocked(matchdayDetail).mockClear()
+      const hero = heroDe((await render()).replaceAll('<!-- -->', ''))
+      expect(hero).toContain('Falta el resultado')
+      expect(hero).not.toContain('cargados')
+      expect(hero).not.toContain('<i ')
+      expect(matchdayDetail).not.toHaveBeenCalledWith(expect.anything(), 'md2')
+    })
+
+    it('en juego con el resultado cargado: el resultado', async () => {
+      vi.mocked(seasonMatchdaysOf).mockResolvedValueOnce(enJuego())
+      vi.mocked(matchdayTeamScoreOf).mockResolvedValueOnce({ A: 5, B: 3 })
+      const hero = heroDe((await render()).replaceAll('<!-- -->', ''))
+      expect(hero).toContain('A 5 – 3 B')
+      expect(hero).not.toContain('Falta el resultado')
+      expect(hero).not.toContain('cargados')
+    })
+
+    it('armándose: los confirmados y "Equipos sin armar", no parejas', async () => {
+      vi.mocked(seasonMatchdaysOf).mockResolvedValueOnce([
+        matchday({ id: 'md2', number: 2, status: 'DRAFT', formato: { kind: 'TEAMS' } }),
+      ])
+      vi.mocked(entriesOf).mockResolvedValueOnce([squad('e1'), squad('e2')])
+      const hero = heroDe((await render()).replaceAll('<!-- -->', ''))
+      expect(hero).toContain('2 de 2')
+      expect(hero).toContain('Equipos sin armar')
+      expect(hero).not.toContain('Parejas sin sortear')
+    })
   })
 
   it('sin ninguna fecha viva, el bloque no inventa una', async () => {

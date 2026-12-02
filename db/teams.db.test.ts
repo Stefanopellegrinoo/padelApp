@@ -19,7 +19,7 @@ import {
   setMatchdayFormat,
 } from './matchday'
 import { updateDisciplineFormatoDefault } from './discipline'
-import { matchdayTeamScoreOf, matchdayTeamsOf } from './read'
+import { closedTeamResultsOf, matchdayTeamScoreOf, matchdayTeamsOf } from './read'
 import { adminClient } from './test/admin'
 import { createSeason } from './test/factories'
 import { createTestUser, type TestUser } from './test/users'
@@ -544,6 +544,36 @@ describe('cerrar una fecha por equipos (0136)', () => {
       ...Object.fromEntries(A.map((entryId) => [entryId, [2, 1]])),
       ...Object.fromEntries(B.map((entryId) => [entryId, [1, 4]])),
     })
+  })
+})
+
+describe('los resultados de las fechas cerradas (closedTeamResultsOf)', () => {
+  it('por número de fecha: los equipos con sus invitados y los goles; la fecha en juego no está', async () => {
+    const scene = await teamsSeason()
+    const first = await draftFecha(scene, scene.squad.slice(0, 4))
+    await proposeTeams(scene.admin.client, first, () => 0.999)
+    const guest = await addTeamGuest(scene.admin.client, first, 'B', 'Invitado')
+    await openMatchday(scene.admin.client, first)
+    await saveTeamScore(scene.admin.client, first, { A: 5, B: 3 })
+    const teams = await matchdayTeamsOf(scene.admin.client, first)
+    await closeMatchday(scene.admin.client, first)
+    const second = await openFecha(scene, scene.squad.slice(0, 4))
+    await saveTeamScore(scene.admin.client, second, { A: 1, B: 1 })
+
+    const results = await closedTeamResultsOf(scene.player.client, scene.disciplineId)
+
+    expect([...results.keys()]).toEqual([1])
+    expect(results.get(1)).toEqual({ teams, score: { A: 5, B: 3 } })
+    expect(results.get(1)?.teams.B).toContain(guest)
+  })
+
+  it('alguien de afuera del torneo no ve nada', async () => {
+    const scene = await teamsSeason()
+    const matchdayId = await openFecha(scene, scene.squad.slice(0, 4))
+    await saveTeamScore(scene.admin.client, matchdayId, { A: 2, B: 0 })
+    await closeMatchday(scene.admin.client, matchdayId)
+    const outsider = await createTestUser()
+    expect((await closedTeamResultsOf(outsider.client, scene.disciplineId)).size).toBe(0)
   })
 })
 

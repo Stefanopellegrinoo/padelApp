@@ -5,6 +5,7 @@ import {
   isUnplayedThirdPlace,
   sportLabel,
   type DisciplineRanking,
+  type TeamScore,
 } from '@/core'
 import type { Client } from '@/db/client'
 import { friendsOf, genteDeTusTorneos } from '@/db/friends'
@@ -13,6 +14,7 @@ import {
   attendancesOf,
   entriesOf,
   matchdayDetail,
+  matchdayTeamScoreOf,
   myEntryId,
   mySeasons,
   playerNames,
@@ -48,6 +50,7 @@ import {
 import { Icono, IconoDeporte } from './inicio/iconos'
 import { TusTorneos } from './inicio/torneos'
 import { matchdayDay } from '../format'
+import { teamsResult } from '@/app/torneo/[id]/[disciplina]/fechas/campeon-de-la-fecha'
 
 interface SeasonCard {
   id: string
@@ -135,10 +138,15 @@ async function cardFor(supabase: Client, header: SeasonHeader): Promise<SeasonCa
  */
 type EstadoFecha =
   | { kind: 'OPEN'; faltan: number; cargados: number }
+  /** Una fecha por equipos en juego: no hay partidos que contar, hay un resultado o falta. */
+  | { kind: 'RESULTADO'; score: TeamScore | null }
   | { kind: 'DRAFT'; confirmados: number; plantel: number }
   | { kind: 'ANOTADOS'; anotados: number; cupo: number }
 
 async function estadoDe(supabase: Client, fecha: FechaViva): Promise<EstadoFecha> {
+  if (fecha.status === 'OPEN' && fecha.teams) {
+    return { kind: 'RESULTADO', score: await matchdayTeamScoreOf(supabase, fecha.id) }
+  }
   if (fecha.status === 'OPEN') {
     const { matches } = await matchdayDetail(supabase, fecha.id)
     const faltan = matches.filter((m) => m.sets.length === 0 && !isUnplayedThirdPlace(m)).length
@@ -368,7 +376,9 @@ function HeroFecha({ fecha, estado }: { fecha: FechaViva; estado: EstadoFecha })
       ? { llenos: estado.cargados, total: estado.cargados + estado.faltan }
       : estado.kind === 'ANOTADOS'
         ? { llenos: estado.anotados, total: estado.cupo }
-        : { llenos: estado.confirmados, total: estado.plantel }
+        : estado.kind === 'RESULTADO'
+          ? { llenos: 0, total: 0 }
+          : { llenos: estado.confirmados, total: estado.plantel }
   return (
     <Hero
       sport={fecha.sport}
@@ -408,6 +418,12 @@ function HeroFecha({ fecha, estado }: { fecha: FechaViva; estado: EstadoFecha })
                 {estado.cargados} de {estado.cargados + estado.faltan} cargados
               </span>
             </p>
+          ) : estado.kind === 'RESULTADO' ? (
+            <p className="text-[15px] leading-snug">
+              <b className="font-bold">
+                {estado.score === null ? 'Falta el resultado' : teamsResult(estado.score).record}
+              </b>
+            </p>
           ) : estado.kind === 'ANOTADOS' ? (
             <p className="text-[15px] leading-snug">
               <b className="font-bold">
@@ -422,7 +438,7 @@ function HeroFecha({ fecha, estado }: { fecha: FechaViva; estado: EstadoFecha })
                 {estado.confirmados} de {estado.plantel}
               </b>{' '}
               confirmados
-              <span className="block text-on-block-soft">Parejas sin sortear</span>
+              <span className="block text-on-block-soft">{fecha.teams ? 'Equipos sin armar' : 'Parejas sin sortear'}</span>
             </p>
           )}
         </div>

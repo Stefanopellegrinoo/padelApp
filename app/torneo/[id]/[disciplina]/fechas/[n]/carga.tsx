@@ -804,6 +804,7 @@ export function CierreFecha({
   canReopen,
   loadedResults,
   pinos = false,
+  equipos = false,
 }: {
   context: CargaContext
   status: 'OPEN' | 'CLOSED'
@@ -825,6 +826,11 @@ export function CierreFecha({
    * no borra lo cargado.
    */
   pinos?: boolean
+  /**
+   * Una fecha por equipos (odd/tasks/equipos.md): lo que falta es el
+   * resultado (`remaining` 1 o 0, `total` 1), y volver al armado no lo borra.
+   */
+  equipos?: boolean
 }) {
   const [error, setError] = useState<string | null>(null)
   const [asking, setAsking] = useState(false)
@@ -853,7 +859,13 @@ export function CierreFecha({
         <div className="flex flex-col gap-2.5">
           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
             <b id={faltanId} className="shrink-0 text-[17px] font-[750]">
-              {pinos ? faltanPinos(remaining) : faltanPartidos(remaining)}
+              {equipos
+                ? complete
+                  ? 'Resultado cargado'
+                  : 'Falta el resultado'
+                : pinos
+                  ? faltanPinos(remaining)
+                  : faltanPartidos(remaining)}
             </b>
             <Rayitas total={total} remaining={remaining} />
           </div>
@@ -890,7 +902,9 @@ export function CierreFecha({
               un tilde de presente (`toggleAttendance` → `syncGuestSeat` →
               `clearPairs`), que es justo lo que se viene a hacer acá. */}
           {loadedResults > 0 &&
-            (pinos ? (
+            (equipos ? (
+              <p className="text-[15px] font-semibold">El resultado cargado se guarda.</p>
+            ) : pinos ? (
               <p className="text-[15px] font-semibold">
                 Los pinos cargados se guardan. Si alguien deja de venir, sus pinos no cuentan al cerrar.
               </p>

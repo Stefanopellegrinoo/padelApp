@@ -14,6 +14,7 @@ import {
 import {
   attendancesOf,
   closedScoresOf,
+  closedTeamResultsOf,
   entriesOf,
   matchdayDetail,
   seasonAwardsOf,
@@ -28,7 +29,7 @@ import { button } from '@/app/ui/button'
 import { volverDestination } from '@/app/torneo/[id]/tabla-state'
 import { sportsOf } from '@/app/torneo/[id]/nav-state'
 import { AbrirFecha } from './abrir'
-import { championRecord, rankingChampion, sideNames } from './campeon-de-la-fecha'
+import { championRecord, rankingChampion, sideNames, teamsResult } from './campeon-de-la-fecha'
 // Import absoluto, no relativo: `./[n]/masters` sería válido pero ilegible
 // cruzando un segmento dinámico (mismo criterio que ya documentaba esta
 // pantalla en PR 10, cuando vivía un nivel más arriba).
@@ -84,14 +85,17 @@ export default async function FechasPage({ params }: PageProps) {
 
   // Bowling (S4): sus fechas no tienen partidos; el ganador sale de los awards y su marca de los pinos.
   const byPins = discipline.formatoDefault.kind === 'RANKING'
+  // Fútbol y básquet (odd/tasks/equipos.md): gana un equipo entero; la fila dice el resultado.
+  const byTeams = discipline.formatoDefault.kind === 'TEAMS'
   // La fecha por link en armado (odd/tasks/convocatorias.md): cuántos se anotaron del cupo.
   const signupMatchday =
     regularMatchdays.find((matchday) => matchday.status === 'DRAFT' && (matchday.signupCap ?? null) !== null) ?? null
-  const [closedDetails, openDetail, scoresByNumber, signupAttendances] = await Promise.all([
+  const [closedDetails, openDetail, scoresByNumber, signupAttendances, teamResults] = await Promise.all([
     Promise.all(closedMatchdays.map((matchday) => matchdayDetail(supabase, matchday.id))),
     openMatchday !== null ? matchdayDetail(supabase, openMatchday.id) : Promise.resolve(null),
     byPins ? closedScoresOf(supabase, discipline.id) : Promise.resolve(new Map<number, Map<string, number>>()),
     signupMatchday !== null ? attendancesOf(supabase, signupMatchday.id) : Promise.resolve(null),
+    byTeams ? closedTeamResultsOf(supabase, discipline.id) : Promise.resolve(null),
   ])
   // Las filas `PLAYING`, lo mismo que cuenta `set_my_attendance` contra el cupo.
   const signed = signupAttendances === null ? 0 : [...signupAttendances.values()].filter((s) => s === 'PLAYING').length
@@ -100,6 +104,10 @@ export default async function FechasPage({ params }: PageProps) {
   )
 
   function championOf(matchday: MatchdaySummary): ChampionInfo | null {
+    if (teamResults !== null) {
+      const result = teamResults.get(matchday.number)
+      return result === undefined ? null : teamsResult(result.score)
+    }
     if (byPins) {
       return rankingChampion(
         awardsByNumber.get(matchday.number) ?? [],

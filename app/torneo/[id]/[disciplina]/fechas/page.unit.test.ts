@@ -13,6 +13,10 @@ const D1 = 'd1' as DisciplineId
 const escena = vi.hoisted(() => ({
   signupCap: null as number | null,
   attendances: new Map<string, 'PLAYING' | 'ABSENT'>(),
+  // Fútbol por equipos: el formato de la disciplina y de sus fechas, y las fechas que hay.
+  formato: { kind: 'ROUND_ROBIN' } as { kind: 'ROUND_ROBIN' } | { kind: 'TEAMS' },
+  fechas: null as null | { status: 'DRAFT' | 'OPEN' | 'CLOSED'; number: number }[],
+  teamResults: new Map<number, { teams: { A: string[]; B: string[] }; score: { A: number; B: number } }>(),
 }))
 
 vi.mock('@/db/server', () => ({ serverClient: async () => ({}) }))
@@ -29,15 +33,15 @@ vi.mock('@/db/read', async (importOriginal) => {
     allowsDraw: true,
     formatoDefault: { kind: 'ROUND_ROBIN' },
   }
-  const draft = (): MatchdaySummary => ({
-    id: 'm1',
-    number: 1,
+  const fecha = (status: 'DRAFT' | 'OPEN' | 'CLOSED', number: number): MatchdaySummary => ({
+    id: `m${number}`,
+    number,
     kind: 'REGULAR',
-    status: 'DRAFT',
+    status,
     playedOn: null,
     disciplineId: D1,
     allowsDraw: false,
-    formato: { kind: 'ROUND_ROBIN' },
+    formato: escena.formato,
     matchFormat: null,
     signupCap: escena.signupCap,
   })
@@ -51,9 +55,11 @@ vi.mock('@/db/read', async (importOriginal) => {
       isAdmin: false,
       playersCanScore: false,
       inviteToken: 'token',
-      disciplines: [discipline],
+      disciplines: [{ ...discipline, formatoDefault: escena.formato }],
     }),
-    seasonMatchdaysOf: async () => [draft()],
+    seasonMatchdaysOf: async () => (escena.fechas ?? [{ status: 'DRAFT', number: 1 }]).map((f) => fecha(f.status, f.number)),
+    matchdayDetail: async (_supabase: unknown, id: string) => ({ matchday: null, sides: [], matches: [], guestIds: [], id }),
+    closedTeamResultsOf: async () => escena.teamResults,
     entriesOf: async () => [],
     seasonAwardsOf: async () => new Map(),
     attendancesOf: async () => escena.attendances,
@@ -76,6 +82,9 @@ const playing = (n: number) =>
 afterEach(() => {
   escena.signupCap = null
   escena.attendances = new Map()
+  escena.formato = { kind: 'ROUND_ROBIN' }
+  escena.fechas = null
+  escena.teamResults = new Map()
 })
 
 describe('la fecha en armado, en la lista', () => {
@@ -99,5 +108,34 @@ describe('la fecha en armado, en la lista', () => {
     const html = await render()
     expect(html).toContain('>Armando<')
     expect(html).not.toContain('Anotados')
+  })
+})
+
+describe('una fecha por equipos, en la lista (odd/tasks/equipos.md)', () => {
+  const equipos = { A: ['e1', 'e2'], B: ['e3', 'e4'] }
+
+  it('cerrada: el resultado en vez de un campeón', async () => {
+    escena.formato = { kind: 'TEAMS' }
+    escena.fechas = [
+      { status: 'CLOSED', number: 1 },
+      { status: 'CLOSED', number: 2 },
+    ]
+    escena.teamResults = new Map([
+      [1, { teams: equipos, score: { A: 5, B: 3 } }],
+      [2, { teams: equipos, score: { A: 2, B: 2 } }],
+    ])
+    const html = await render()
+    expect(html).toContain('Ganó el equipo A')
+    expect(html).toContain('A 5 – 3 B')
+    expect(html).toContain('Empate')
+    expect(html).toContain('A 2 – 2 B')
+  })
+
+  it('en juego: "En juego", sin "cargados"', async () => {
+    escena.formato = { kind: 'TEAMS' }
+    escena.fechas = [{ status: 'OPEN', number: 1 }]
+    const html = await render()
+    expect(html).toContain('>En juego<')
+    expect(html).not.toContain('cargados')
   })
 })

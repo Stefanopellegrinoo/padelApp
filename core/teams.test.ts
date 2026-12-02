@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_TEAM_POINTS, computeTeamAwards, splitTeams, teamGoalsError, teamPointsErrors, teamPointsOf } from './teams'
+import {
+  DEFAULT_TEAM_POINTS,
+  computeTeamAwards,
+  splitTeams,
+  teamGoalsError,
+  teamPointsErrors,
+  teamPointsOf,
+  teamTallies,
+} from './teams'
 import { defaultConfig } from './config'
 
 const ids = (n: number) => Array.from({ length: n }, (_, i) => `p${i + 1}`)
@@ -96,5 +104,33 @@ describe('teamGoalsError', () => {
     for (const bad of [-1, 1000, 1.5, Number.NaN]) {
       expect(teamGoalsError(bad)).toBe('Los goles van de 0 a 999, sin decimales.')
     }
+  })
+})
+
+describe('teamTallies: el récord de cada jugador con los resultados de su equipo', () => {
+  const results = [
+    { teams: { A: ['a', 'b', 'g'], B: ['c', 'd'] }, score: { A: 5, B: 3 } },
+    { teams: { A: ['a', 'c'], B: ['b', 'd'] }, score: { A: 2, B: 2 } },
+    { teams: { A: ['a', 'd'], B: ['c'] }, score: { A: 0, B: 1 } },
+  ]
+
+  it('jugados, ganados, empatados y perdidos, con los goles a favor y en contra', () => {
+    const tallies = teamTallies(results, ['a', 'b', 'c', 'd', 'e'])
+    expect(tallies.find((t) => t.entryId === 'a')).toEqual({
+      entryId: 'a',
+      matchesPlayed: 3,
+      matchesWon: 1,
+      matchesDrawn: 1,
+      gamesFor: 7,
+      gamesAgainst: 6,
+      matchdaysPlayed: 3,
+    })
+    expect(tallies.find((t) => t.entryId === 'c')).toMatchObject({ matchesPlayed: 3, matchesWon: 1, matchesDrawn: 1 })
+  })
+
+  it('una fila por jugador del plantel, en su orden, aunque no haya jugado; los invitados no tienen fila', () => {
+    const tallies = teamTallies(results, ['a', 'b', 'c', 'd', 'e'])
+    expect(tallies.map((t) => t.entryId)).toEqual(['a', 'b', 'c', 'd', 'e'])
+    expect(tallies.find((t) => t.entryId === 'e')).toMatchObject({ matchesPlayed: 0, matchdaysPlayed: 0 })
   })
 })

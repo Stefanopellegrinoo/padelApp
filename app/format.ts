@@ -78,5 +78,6 @@ export function initials(name: string): string {
 export function matchdayFormatLabel(formato: MatchdayFormatSetting): string {
   if (formato.kind === 'AUTO') return 'Automático'
   if (formato.kind === 'RANKING') return 'Ranking por pinos'
+  if (formato.kind === 'TEAMS') return 'Dos equipos'
   return formato.kind === 'ROUND_ROBIN' ? 'Todos contra todos' : `${formato.groups} grupos + llave`
 }

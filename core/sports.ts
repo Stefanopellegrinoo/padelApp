@@ -51,7 +51,7 @@ interface SportBase {
   unit: string
   /** Se puede elegir al crear un torneo: exige `ficha`. */
   tournaments: boolean
-  /** Con qué nace un torneo de este deporte; `null` si no se juega en torneos (FUTBOL, BASQUET). */
+  /** Con qué nace un torneo de este deporte; `null` si no se juega en torneos. */
   ficha: TournamentFicha | null
 }
 export interface SetsSport extends SportBase {
@@ -100,6 +100,11 @@ export const RESULT_FORMAT: MatchFormat = {
 const SEASON_DE_HOY = { regularMatchdays: 10, countBestOf: 8, tiebreakSnapshotEvery: 3 }
 const AUTO_FECHA = { kind: 'AUTO' } as const
 const FIRST_FECHA_DE_HOY: Record<Modality, FirstFecha> = { INDIVIDUAL: 'SORTEO', FIJAS: 'SORTEO', ROTAN: 'NIVEL' }
+/** Fútbol y básquet: una sola modalidad, y la primera fecha al azar (todavía no hay tabla). */
+const EQUIPOS_FICHA = {
+  modalities: [{ id: 'INDIVIDUAL', label: 'Equipos que cambian cada fecha' }],
+  season: SEASON_DE_HOY, masters: false, fechaFormat: { kind: 'TEAMS' }, firstFecha: FIRST_FECHA_DE_HOY,
+} as const satisfies TournamentFicha
 
 export const SPORTS = {
   PADEL: {
@@ -216,8 +221,18 @@ export const SPORTS = {
       season: SEASON_DE_HOY, masters: false, fechaFormat: { kind: 'RANKING' }, firstFecha: FIRST_FECHA_DE_HOY,
     },
   },
-  FUTBOL:  { label: 'Fútbol',  unit: 'goles',  family: 'goals', allowsDraw: true,  teams: false, tournaments: false, ficha: null, tono: 'futbol', icono: 'futbol' },
-  BASQUET: { label: 'Básquet', unit: 'puntos', family: 'goals', allowsDraw: false, teams: false, tournaments: false, ficha: null, tono: 'basquet', icono: 'basquet' },
+  // ── Fútbol y básquet por equipos (odd/tasks/equipos.md) ─────────────────────
+  // Entre amigos siguen siendo un partido a goles (o a puntos). En un torneo
+  // cada fecha la juegan dos equipos que se arman ese día (`fechaFormat`
+  // `TEAMS`): los asientos son de a uno y cada jugador cobra lo de su equipo.
+  FUTBOL: {
+    label: 'Fútbol', unit: 'goles', family: 'goals', allowsDraw: true, teams: false, tournaments: true, tono: 'futbol', icono: 'futbol',
+    ficha: EQUIPOS_FICHA,
+  },
+  BASQUET: {
+    label: 'Básquet', unit: 'puntos', family: 'goals', allowsDraw: false, teams: false, tournaments: true, tono: 'basquet', icono: 'basquet',
+    ficha: EQUIPOS_FICHA,
+  },
 } satisfies Record<string, Sport>
 
 export type SportId = keyof typeof SPORTS
@@ -276,7 +291,7 @@ export function unitOf(kind: string, format: MatchFormat): string {
 
 /** Tupla literal a propósito (`TournamentSport` necesita las claves exactas); el orden del registro es el de los chips. */
 export const TOURNAMENT_SPORTS = [
-  'PADEL', 'PING_PONG', 'FIFA', 'TENIS', 'FUTBOL_TENIS', 'POOL', 'BEER_PONG', 'AJEDREZ', 'BOWLING',
+  'PADEL', 'PING_PONG', 'FIFA', 'TENIS', 'FUTBOL_TENIS', 'POOL', 'BEER_PONG', 'AJEDREZ', 'BOWLING', 'FUTBOL', 'BASQUET',
 ] as const satisfies readonly SportId[]
 export type TournamentSport = (typeof TOURNAMENT_SPORTS)[number]
 
@@ -287,6 +302,11 @@ export function isTournamentSport(raw: string): raw is TournamentSport {
 /** Sus fechas son un ranking por puntaje (bowling): sin partidos, cada uno carga su total. Fuera del registro, `false`. */
 export function isRankingSport(kind: string): boolean {
   return isSportId(kind) && SPORTS[kind].ficha?.fechaFormat.kind === 'RANKING'
+}
+
+/** Sus fechas las juegan dos equipos que se arman ese día (fútbol y básquet). Fuera del registro, `false`. */
+export function isTeamsSport(kind: string): boolean {
+  return isSportId(kind) && SPORTS[kind].ficha?.fechaFormat.kind === 'TEAMS'
 }
 
 /**

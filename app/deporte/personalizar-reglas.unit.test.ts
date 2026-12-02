@@ -11,6 +11,7 @@ import {
   rulesHints,
   withFormatoChoice,
   withGroups,
+  withTeamPoints,
   withVentaja,
   type DisciplineRules,
 } from './personalizar-reglas-state'
@@ -406,5 +407,71 @@ describe('BloquePartido', () => {
   it('disabled traba los steppers', () => {
     expect(render('PADEL', PADEL.config.matchFormat, true)).toContain('<fieldset disabled=""')
     expect(render('PADEL', PADEL.config.matchFormat)).not.toContain('<fieldset disabled=""')
+  })
+})
+
+describe('los puntos por equipos (equipos.md)', () => {
+  const FUTBOL = rulesOf('FUTBOL', 10, 'INDIVIDUAL')
+
+  it('ganar, empatar y perder: un stepper cada uno, en 3, 1 y 0', () => {
+    const html = sheet('FUTBOL', 10, 'INDIVIDUAL')
+    expect(stepperRows(html)).toEqual(
+      expect.arrayContaining(['data-stepper="teamWin"', 'data-stepper="teamDraw"', 'data-stepper="teamLoss"']),
+    )
+    for (const [key, value] of [['teamWin', 3], ['teamDraw', 1], ['teamLoss', 0]] as const) {
+      expect(html).toMatch(new RegExp(`data-stepper="${key}"(?:(?!data-stepper).)*?>${value}<`))
+    }
+    expect(html).toContain('>Ganar<')
+    expect(html).toContain('>Empatar<')
+    expect(html).toContain('>Perder<')
+  })
+
+  it('sin lo que no aplica: ni partido, ni cómo se arma, ni puntos por puesto, ni partidos por fecha, ni Masters', () => {
+    const html = sheet('FUTBOL', 10, 'INDIVIDUAL')
+    expect(html).not.toContain('El partido')
+    expect(html).not.toContain('Cómo se arma')
+    expect(html).not.toContain('Puntos por puesto')
+    expect(html).not.toContain('data-stepper="maxMatches"')
+    expect(html).not.toContain('Masters al final')
+    expect(html).not.toContain('role="switch"')
+    expect(html).toContain('data-stepper="regularMatchdays"')
+    expect(html).toContain('Ganar da 3 puntos a cada jugador; empatar, 1. Los invitados juegan pero no suman.')
+  })
+
+  it('básquet no empata: no hay "Empatar"', () => {
+    const html = sheet('BASQUET', 10, 'INDIVIDUAL')
+    expect(html).toContain('data-stepper="teamWin"')
+    expect(html).toContain('data-stepper="teamLoss"')
+    expect(html).not.toContain('data-stepper="teamDraw"')
+    expect(html).not.toContain('>Empatar<')
+  })
+
+  it('empatar no puede pagar más que ganar: avisa y traba "Listo"', () => {
+    const rules = withTeamPoints(FUTBOL, { draw: 4 }, true)
+    expect(rules.config.teamPoints).toEqual({ win: 3, draw: 4, loss: 0 })
+    const error = 'Ganar tiene que pagar al menos lo que empatar, y empatar al menos lo que perder.'
+    expect(rulesErrors(rules, 1)).toContain(error)
+    const html = sheet('FUTBOL', 10, 'INDIVIDUAL', { rules })
+    expect(html).toContain(error)
+    expect(listoTag(html)).toContain('disabled')
+  })
+
+  it('sin empate, el empate escondido acompaña a ganar y perder y nunca traba', () => {
+    const BASQUET = rulesOf('BASQUET', 10, 'INDIVIDUAL')
+    const subido = withTeamPoints(BASQUET, { loss: 2 }, false)
+    expect(subido.config.teamPoints).toEqual({ win: 3, draw: 2, loss: 2 })
+    expect(rulesErrors(subido, 1)).toEqual([])
+    const bajado = withTeamPoints(BASQUET, { win: 0 }, false)
+    expect(bajado.config.teamPoints).toEqual({ win: 0, draw: 0, loss: 0 })
+    expect(rulesErrors(bajado, 1)).toEqual([])
+  })
+
+  it('las reglas de la ficha no tienen errores, y la temporada no habla de individual', () => {
+    expect(rulesErrors(FUTBOL, 1)).toEqual([])
+    expect(rulesHints('FUTBOL', FUTBOL, 1).regularMatchdays).toBe('Sin Masters.')
+  })
+
+  it('pádel no tiene los steppers de equipos', () => {
+    expect(sheet('PADEL', 8, 'ROTAN')).not.toContain('data-stepper="team')
   })
 })

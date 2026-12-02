@@ -511,3 +511,29 @@ describe('filaDestino', () => {
     expect(filaDestino(rows, 0, 999)).toBe(3)
   })
 })
+
+describe('fútbol y básquet por equipos (equipos.md)', () => {
+  const SQUAD = { names: ['Ana', 'Beto', 'Caro', 'Dani', 'Eli', 'Fer', 'Gabi', 'Hugo', 'Ines', 'Juan'], mySeat: 0 }
+
+  it('nombre, deporte, jugadores y Crear: sin subpasos, y se crea por equipos', () => {
+    const cards = elegirDeporte(elegirDeporte([], 'FUTBOL', 10), 'BASQUET', 10)
+    expect(cards.map((c) => [c.kind, c.modality, c.primeraFecha])).toEqual([
+      ['FUTBOL', 'INDIVIDUAL', 'SORTEO'],
+      ['BASQUET', 'INDIVIDUAL', 'SORTEO'],
+    ])
+    expect(subpasos(cards)).toEqual([])
+    expect(errorDeModalidades(cards, SQUAD.names)).toBeNull()
+    const [futbol, basquet] = crearPayload('Los martes', SQUAD, cards).disciplines
+    expect(futbol).toMatchObject({
+      kind: 'FUTBOL', pairSize: 1, fixedTeams: false, allowsDraw: true, hasMasters: false,
+      formatoDefault: { kind: 'TEAMS' }, shuffle: true,
+    })
+    expect(basquet).toMatchObject({ kind: 'BASQUET', allowsDraw: false, formatoDefault: { kind: 'TEAMS' } })
+  })
+
+  it('pádel sigue naciendo como siempre: parejas que rotan, por nivel, con Masters', () => {
+    const [padel] = crearPayload('Los martes', SQUAD, elegirDeporte([], 'PADEL', 10)).disciplines
+    expect(padel).toMatchObject({ kind: 'PADEL', pairSize: 2, hasMasters: true, formatoDefault: { kind: 'AUTO' } })
+    expect(subpasos(elegirDeporte([], 'PADEL', 10))).toEqual(['NIVEL'])
+  })
+})

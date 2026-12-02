@@ -47,8 +47,8 @@ describe('offeredModalities', () => {
     expect(offeredModalities('PING_PONG')).toEqual(['INDIVIDUAL', 'FIJAS', 'ROTAN'])
   })
 
-  it('un deporte sin ficha o fuera del registro no ofrece ninguna', () => {
-    expect(offeredModalities('FUTBOL')).toEqual([])
+  it('fútbol ofrece la suya sola; un deporte fuera del registro, ninguna', () => {
+    expect(offeredModalities('FUTBOL')).toEqual(['INDIVIDUAL'])
     expect(offeredModalities('RAYUELA')).toEqual([])
   })
 })
@@ -224,5 +224,20 @@ describe('bowling (S4)', () => {
 
   it('los demás deportes la siguen preguntando', () => {
     expect(card('FIFA', 4, 'INDIVIDUAL')).toContain('¿Cómo se arma la primera fecha?')
+  })
+})
+
+describe('fútbol y básquet por equipos (equipos.md)', () => {
+  it('una sola modalidad, que se explica como equipos, y sin pregunta de primera fecha', () => {
+    const html = card('FUTBOL', 10, 'INDIVIDUAL')
+    expect(html).toContain('Equipos que cambian cada fecha')
+    expect(html).toContain('Cada fecha se arman dos equipos con los que vienen.')
+    expect(html).not.toContain('Cada uno juega por su cuenta.')
+    expect(html).not.toContain('¿Cómo se arma la primera fecha?')
+    expect(html).toMatch(/<li[^>]*>Dos equipos por fecha<\/li>/)
+  })
+
+  it('el individual de los demás se sigue explicando como siempre', () => {
+    expect(card('FIFA', 4, 'INDIVIDUAL')).toContain('Cada uno juega por su cuenta.')
   })
 })

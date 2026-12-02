@@ -9,6 +9,7 @@ import {
   maxMatchesOf,
   sportLabel,
   sportOf,
+  teamPointsOf,
   type MatchFormat,
   type Modality,
   type SeasonConfig,
@@ -26,6 +27,7 @@ import {
   ventajaHint,
   withFormatoChoice,
   withGroups,
+  withTeamPoints,
   withVentaja,
   type DisciplineRules,
   type FormatoChoice,
@@ -398,17 +400,20 @@ export function PersonalizarReglas({
   const hints = rulesHints(kind, rules, pairSize)
   const errors = rulesErrors(rules, pairSize)
   const setConfig = (patch: Partial<SeasonConfig>) => onChange({ ...rules, config: { ...config, ...patch } })
+  const allowsDraw = isSportId(kind) && sportOf(kind).allowsDraw
   const lines = reglamento({
     kind,
     pairSize,
     fixedTeams: modalityShape(modality).fixedTeams,
     hasMasters: rules.hasMasters,
-    allowsDraw: isSportId(kind) && sportOf(kind).allowsDraw,
+    allowsDraw,
     formatoDefault: rules.formatoDefault,
     config,
   }).filter((line) => line.key !== 'modalidad')
 
   const ranking = rules.formatoDefault.kind === 'RANKING'
+  const teams = rules.formatoDefault.kind === 'TEAMS'
+  const teamPoints = teamPointsOf(config)
 
   return (
     <dialog
@@ -452,10 +457,45 @@ export function PersonalizarReglas({
 
         <Bloque titulo="La fecha" disabled={pending}>
           {/* Una fecha por ranking (bowling) no tiene partidos: ni formato que
-              elegir ni techo de partidos. Lo que queda son los puntos por puesto. */}
-          {!ranking && <ComoSeArma rules={rules} hint={hints.formato} onChange={onChange} />}
-          <PuntosPorPosicion points={config.points} hint={hints.points} onChange={(points) => setConfig({ points })} />
-          {!ranking && (
+              elegir ni techo de partidos. Lo que queda son los puntos por puesto. Una por
+              equipos (fútbol, básquet) es un partido: lo que se toca es cuánto paga. */}
+          {!ranking && !teams && <ComoSeArma rules={rules} hint={hints.formato} onChange={onChange} />}
+          {teams ? (
+            <>
+              <FilaStepper
+                stepper="teamWin"
+                titulo="Ganar"
+                hint="Lo que suma cada jugador del equipo que gana."
+                value={teamPoints.win}
+                min={0}
+                max={99}
+                onChange={(win) => onChange(withTeamPoints(rules, { win }, allowsDraw))}
+              />
+              {allowsDraw && (
+                <FilaStepper
+                  stepper="teamDraw"
+                  titulo="Empatar"
+                  hint="Lo que suma cada jugador de los dos equipos."
+                  value={teamPoints.draw}
+                  min={0}
+                  max={99}
+                  onChange={(draw) => onChange(withTeamPoints(rules, { draw }, allowsDraw))}
+                />
+              )}
+              <FilaStepper
+                stepper="teamLoss"
+                titulo="Perder"
+                hint="Lo que suma cada jugador del equipo que pierde."
+                value={teamPoints.loss}
+                min={0}
+                max={99}
+                onChange={(loss) => onChange(withTeamPoints(rules, { loss }, allowsDraw))}
+              />
+            </>
+          ) : (
+            <PuntosPorPosicion points={config.points} hint={hints.points} onChange={(points) => setConfig({ points })} />
+          )}
+          {!ranking && !teams && (
             <FilaStepper
               stepper="maxMatches"
               titulo="Partidos por fecha"

@@ -464,11 +464,34 @@ describe('fichaSeed', () => {
           expect(seed.fixedTeams).toBe(shapes[modality].fixedTeams)
           if (modality === 'INDIVIDUAL') expect(seed.hasMasters).toBe(false)
           // Bowling (S4) nace por ranking: sus fechas no tienen partidos que armar.
-          expect(seed.formatoDefault).toEqual(kind === 'BOWLING' ? { kind: 'RANKING' } : { kind: 'AUTO' })
+          // Fútbol y básquet (equipos.md) nacen por equipos.
+          expect(seed.formatoDefault).toEqual(
+            kind === 'BOWLING'
+              ? { kind: 'RANKING' }
+              : kind === 'FUTBOL' || kind === 'BASQUET'
+                ? { kind: 'TEAMS' }
+                : { kind: 'AUTO' },
+          )
           expect(seed.allowsDraw).toBe(SPORTS[kind].allowsDraw)
         }
       }
     }
+  })
+
+  it('fútbol y básquet siembran una disciplina por equipos: de a uno, sin Masters, con su empate', () => {
+    const futbol = fichaSeed('FUTBOL', 10, 'INDIVIDUAL')
+    expect(futbol).toMatchObject({
+      pairSize: 1,
+      fixedTeams: false,
+      allowsDraw: true,
+      hasMasters: false,
+      formatoDefault: { kind: 'TEAMS' },
+    })
+    expect(futbol.config).toMatchObject({ squadSize: 10, regularMatchdays: 10, countBestOf: 8, firstFecha: 'SORTEO' })
+    expect(futbol.config.matchFormat.openScore).toBe(true)
+    expect(validateConfig(futbol.config, 1)).toEqual([])
+    expect(fichaSeed('BASQUET', 10, 'INDIVIDUAL')).toMatchObject({ allowsDraw: false, formatoDefault: { kind: 'TEAMS' } })
+    expect(() => fichaSeed('FUTBOL', 10, 'ROTAN')).toThrow()
   })
 
   it('el formato sembrado no comparte el objeto del registro', () => {
@@ -482,8 +505,8 @@ describe('fichaSeed', () => {
     expect(fichaSeed('PING_PONG', 8, 'INDIVIDUAL').hasMasters).toBe(false)
   })
 
-  it('tira si el deporte no tiene ficha o no ofrece esa modalidad', () => {
-    expect(() => fichaSeed('FUTBOL', 8, 'INDIVIDUAL')).toThrow()
+  it('tira si la ficha no ofrece esa modalidad', () => {
+    expect(() => fichaSeed('FUTBOL', 8, 'FIJAS')).toThrow()
     expect(() => fichaSeed('PADEL', 8, 'INDIVIDUAL')).toThrow()
   })
 })

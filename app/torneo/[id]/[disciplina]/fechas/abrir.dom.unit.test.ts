@@ -28,10 +28,10 @@ afterEach(() => {
   openNextMatchday.mockClear()
 })
 
-function render(sideSize: 1 | 2, squadSize: number) {
+function render(sideSize: 1 | 2, squadSize: number, teams?: boolean) {
   act(() =>
     root.render(
-      createElement(AbrirFecha, { seasonId: 's1', disciplineId: 'd1' as DisciplineId, number: 3, sideSize, squadSize }),
+      createElement(AbrirFecha, { seasonId: 's1', disciplineId: 'd1' as DisciplineId, number: 3, sideSize, squadSize, teams }),
     ),
   )
 }
@@ -73,6 +73,18 @@ describe('AbrirFecha — quién viene', () => {
     await act(async () => boton(/Abrir fecha 3/).click())
 
     expect(openNextMatchday.mock.calls[0]?.[3]).toBe(12)
+  })
+
+  it('por equipos (fútbol, básquet) el cupo arranca en 10 y se mueve de a uno', async () => {
+    render(1, 14, true)
+    act(() => boton(/^Por link$/).click())
+    expect(cupo()).toBe('10')
+
+    act(() => boton(/^\+$/).click())
+    expect(cupo()).toBe('11')
+    await act(async () => boton(/Abrir fecha 3/).click())
+
+    expect(openNextMatchday.mock.calls[0]?.[3]).toBe(11)
   })
 
   it('el error de la base sale en línea', async () => {

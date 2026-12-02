@@ -35,6 +35,7 @@ function blocksOf(formats: PublicFormat[]): RulesBlock[] {
       unit: unitOf(format.kind, format.config.matchFormat),
       text: format.rulesText,
       ranking: format.formatoDefault.kind === 'RANKING',
+      teams: format.formatoDefault.kind === 'TEAMS',
     }
   })
 }

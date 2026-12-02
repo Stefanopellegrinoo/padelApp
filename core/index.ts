@@ -305,7 +305,7 @@ export {
   unitOf,
 } from './sports'
 // Aparte del bloque de arriba: lo trajo bowling (S4), sin tocar la lista del registro.
-export { isRankingSport } from './sports'
+export { isRankingSport, isTeamsSport } from './sports'
 
 // ── Un sorteo reproducible ───────────────────────────────────────────────────
 // Fisher-Yates con el `random` inyectado: `core/` no tiene `Math.random`.

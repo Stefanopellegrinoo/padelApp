@@ -80,6 +80,8 @@ function sectionApplies(section: string, shape: DisciplineShape): boolean {
  * arriba ya cuenta cómo gana y cómo se comparte el puesto.
  */
 const NO_RANKING = new Set(['Formato de partido', 'Orden de desempate'])
+/** Por equipos (fútbol, básquet) tampoco hay puestos: el reglamento de arriba dice ganar, empatar y perder. */
+const NO_TEAMS = new Set([...NO_RANKING, 'Puntos por posición'])
 
 function rulesRowsOf(
   config: SeasonConfig,
@@ -87,9 +89,11 @@ function rulesRowsOf(
   label: string,
   unit: string,
   ranking: boolean,
+  teams: boolean,
 ): RuleRow[] {
   const sections = narrateRules(config, shape, unit)
-  const rows = ROWS.filter((row) => sectionApplies(row.section, shape) && !(ranking && NO_RANKING.has(row.title)))
+  const hidden = teams ? NO_TEAMS : ranking ? NO_RANKING : new Set<string>()
+  const rows = ROWS.filter((row) => sectionApplies(row.section, shape) && !hidden.has(row.title))
   return rows.map((row) => {
     const section = sections.find((candidate) => candidate.title === row.section)
     if (section === undefined) {
@@ -123,6 +127,8 @@ export interface RulesBlock {
   slug?: string
   /** Sus fechas son un ranking por pinos (bowling, S4): sin filas de partidos en "Más detalle". */
   ranking?: boolean
+  /** Sus fechas son de dos equipos (fútbol y básquet): sin puestos ni partidos en "Más detalle". */
+  teams?: boolean
 }
 
 export interface RulesBodyProps {
@@ -205,6 +211,7 @@ export function RulesBody({ seasonId, seasonName, back, disciplines, adminName, 
                   discipline.label,
                   discipline.unit,
                   discipline.ranking === true,
+                  discipline.teams === true,
                 )}
               />
             </details>

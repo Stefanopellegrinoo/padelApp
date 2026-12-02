@@ -216,6 +216,20 @@ describe('Reglas — "Más detalle", cerrado, con el acordeón de siempre', () =
     expect(out).toContain('>Fechas que cuentan<')
   })
 
+  it('fútbol por equipos (equipos.md): los puntos en palabras, sin casilleros, y en "Más detalle" sólo lo que aplica', () => {
+    const config: SeasonConfig = { ...FIFA_CONFIG, squadSize: 10, points: [10, 7, 5, 3, 2, 1, 0, 0, 0, 0] }
+    const futbol: RulesBlock = { ...bloque('FUTBOL', 'Fútbol', config, FIFA_SHAPE, '', { kind: 'TEAMS' }), teams: true }
+    const out = bloqueDe(html([futbol]), 'Fútbol')
+    expect(out).toContain('Ganar da 3 puntos a cada jugador; empatar, 1. Los invitados juegan pero no suman.')
+    expect(out).toContain('>Puntos<')
+    expect(out).not.toContain('Puntos por puesto')
+    expect(out).not.toContain('>1°<')
+    expect(out).not.toContain('>Formato de partido<')
+    expect(out).not.toContain('>Puntos por posición<')
+    expect(out).not.toContain('>Orden de desempate<')
+    expect(out).toContain('>Fechas que cuentan<')
+  })
+
   it('en parejas fijas la fila "Cómo se arman las parejas" tampoco aparece', () => {
     const fijas = bloque('PADEL', 'Pádel', PADEL_CONFIG, FIJAS_SHAPE)
     const out = html([fijas])

@@ -784,3 +784,14 @@ describe('ajedrez en el torneo rápido', () => {
     expect(leido?.partidos[0]?.marcador).toEqual({ a: 0, b: 0 })
   })
 })
+
+describe('los deportes del rápido (equipos.md)', () => {
+  it('no ofrece fútbol ni básquet: una fecha por equipos no se juega acá', () => {
+    expect(DEPORTES).not.toContain('FUTBOL')
+    expect(DEPORTES).not.toContain('BASQUET')
+  })
+
+  it('sigue ofreciendo los de siempre, en su orden', () => {
+    expect([...DEPORTES]).toEqual(['PADEL', 'PING_PONG', 'TENIS', 'FUTBOL_TENIS', 'POOL', 'BEER_PONG', 'AJEDREZ', 'BOWLING'])
+  })
+})

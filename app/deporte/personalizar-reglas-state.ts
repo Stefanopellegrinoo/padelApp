@@ -8,12 +8,15 @@ import {
   resolveFormato,
   sideWords,
   sportOf,
+  teamPointsErrors,
+  teamPointsOf,
   type DisciplineSeed,
   type MatchFormat,
   type MatchdayFormatSetting,
   type SeasonConfig,
   type SetsSport,
   type SideSize,
+  type TeamPoints,
 } from '@/core'
 import { matchdayFormatLabel } from '@/app/format'
 import { formatErrors } from '@/app/torneos/nuevo/wizard-state'
@@ -29,8 +32,12 @@ export function rulesFromSeed(seed: DisciplineSeed): DisciplineRules {
   return { config: seed.config, hasMasters: seed.hasMasters, formatoDefault: seed.formatoDefault }
 }
 
-/** Los tres botones de "Cómo se arma". Los grupos (2 o 4) se eligen en un segundo renglón. `RANKING` no es un botón: lo trae la ficha de bowling y la hoja no ofrece cambiarlo. */
-export type FormatoChoice = 'AUTO' | 'ROUND_ROBIN' | 'GROUPS_KNOCKOUT' | 'RANKING'
+/**
+ * Los tres botones de "Cómo se arma". Los grupos (2 o 4) se eligen en un segundo renglón. `RANKING`
+ * y `TEAMS` no son botones: los traen las fichas de bowling y de fútbol y básquet, y la hoja no
+ * ofrece cambiarlos.
+ */
+export type FormatoChoice = 'AUTO' | 'ROUND_ROBIN' | 'GROUPS_KNOCKOUT' | 'RANKING' | 'TEAMS'
 
 export function formatoChoice(setting: MatchdayFormatSetting): FormatoChoice {
   return setting.kind
@@ -47,6 +54,16 @@ export function withGroups(rules: DisciplineRules, groups: number): DisciplineRu
 export function withFormatoChoice(rules: DisciplineRules, choice: FormatoChoice): DisciplineRules {
   if (formatoChoice(rules.formatoDefault) === choice) return rules
   return choice === 'GROUPS_KNOCKOUT' ? withGroups(rules, 2) : { ...rules, formatoDefault: { kind: choice } }
+}
+
+/**
+ * Toca ganar, empatar o perder de una disciplina por equipos. Sin empate (básquet) el empatar no se
+ * ve, así que acompaña: queda entre perder y ganar, y nunca traba "Listo" por algo que no se muestra.
+ */
+export function withTeamPoints(rules: DisciplineRules, patch: Partial<TeamPoints>, allowsDraw: boolean): DisciplineRules {
+  const next = { ...teamPointsOf(rules.config), ...patch }
+  const teamPoints = allowsDraw ? next : { ...next, draw: Math.min(Math.max(next.draw, next.loss), next.win) }
+  return { ...rules, config: { ...rules.config, teamPoints } }
 }
 
 /** El deporte si se juega a sets (con rangos para tocar); `null` para goles o un deporte fuera del registro. */
@@ -110,7 +127,7 @@ export function rulesHints(kind: string, rules: DisciplineRules, pairSize: SideS
         : `Las ${worstDropped} peores se descartan: podés faltar ${worstDropped} veces.`
   const regularMatchdays = hasMasters
     ? 'Sin contar el Masters.'
-    : pairSize === 1
+    : pairSize === 1 && formatoDefault.kind !== 'TEAMS'
       ? 'Sin Masters: en individual no hay.'
       : 'Sin Masters.'
   return {
@@ -138,5 +155,6 @@ function formatoHint(config: SeasonConfig, setting: MatchdayFormatSetting, pairS
 
 /** Los errores del wizard (puntos y "cuentan más de las que se juegan"): una sola lista para los dos lugares. */
 export function rulesErrors(rules: DisciplineRules, pairSize: SideSize): string[] {
-  return formatErrors(rules.config, pairSize)
+  const errors = formatErrors(rules.config, pairSize)
+  return rules.formatoDefault.kind === 'TEAMS' ? [...errors, ...teamPointsErrors(teamPointsOf(rules.config))] : errors
 }

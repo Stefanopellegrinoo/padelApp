@@ -8,6 +8,7 @@ import {
   TOURNAMENT_SPORTS,
   isRankingSport,
   isSportId,
+  isTeamsSport,
   isTournamentSport,
   modalityLabel,
   modalityOf,
@@ -57,7 +58,7 @@ describe('registro de deportes', () => {
       'PADEL', 'PING_PONG', 'FIFA', 'TENIS', 'FUTBOL_TENIS', 'POOL', 'BEER_PONG', 'AJEDREZ', 'BOWLING', 'FUTBOL', 'BASQUET',
     ])
     expect([...TOURNAMENT_SPORTS]).toEqual([
-      'PADEL', 'PING_PONG', 'FIFA', 'TENIS', 'FUTBOL_TENIS', 'POOL', 'BEER_PONG', 'AJEDREZ', 'BOWLING',
+      'PADEL', 'PING_PONG', 'FIFA', 'TENIS', 'FUTBOL_TENIS', 'POOL', 'BEER_PONG', 'AJEDREZ', 'BOWLING', 'FUTBOL', 'BASQUET',
     ])
   })
 
@@ -143,13 +144,11 @@ describe('registro de deportes', () => {
 })
 
 describe('la ficha', () => {
-  it('todo deporte de torneos tiene ficha; fútbol y básquet no', () => {
+  it('todo deporte de torneos tiene ficha, y hoy lo son todos', () => {
     for (const id of SPORT_IDS) {
       if (SPORTS[id].tournaments) expect(SPORTS[id].ficha).not.toBeNull()
     }
-    expect(SPORTS.PING_PONG.ficha).not.toBeNull()
-    expect(SPORTS.FUTBOL.ficha).toBeNull()
-    expect(SPORTS.BASQUET.ficha).toBeNull()
+    expect(SPORT_IDS.every((id) => SPORTS[id].tournaments)).toBe(true)
   })
 
   it('cada ficha ofrece modalidades distintas con etiqueta, y la primera es la marcada', () => {
@@ -226,7 +225,8 @@ describe('la ficha', () => {
   it('isTournamentSport acepta sólo ids del registro que se juegan en torneos', () => {
     expect(isTournamentSport('PADEL')).toBe(true)
     expect(isTournamentSport('PING_PONG')).toBe(true)
-    expect(isTournamentSport('FUTBOL')).toBe(false)
+    expect(isTournamentSport('FUTBOL')).toBe(true)
+    expect(isTournamentSport('TEJO')).toBe(false)
     expect(isTournamentSport('toString')).toBe(false)
     expect(isTournamentSport('padel')).toBe(false)
   })
@@ -293,5 +293,36 @@ describe('bowling (S4)', () => {
 
   it('unitOf dice pinos', () => {
     expect(unitOf('BOWLING', { setsToWin: 1, gamesPerSet: 4, tieBreak: true, openScore: true })).toBe('pinos')
+  })
+})
+
+describe('fútbol y básquet por equipos (equipos.md, S3)', () => {
+  it('se juegan en torneos con una sola modalidad, equipos que cambian cada fecha, sin Masters', () => {
+    for (const id of ['FUTBOL', 'BASQUET'] as const) {
+      const sport = SPORTS[id]
+      expect(sport.tournaments).toBe(true)
+      expect(isTournamentSport(id)).toBe(true)
+      expect(sport.ficha.modalities).toEqual([{ id: 'INDIVIDUAL', label: 'Equipos que cambian cada fecha' }])
+      expect(sport.ficha.masters).toBe(false)
+      expect(sport.ficha.fechaFormat).toEqual({ kind: 'TEAMS' })
+      // La temporada de los demás: la misma que el bowling.
+      expect(sport.ficha.season).toEqual(SPORTS.BOWLING.ficha.season)
+      expect(modalityLabel(id, 'INDIVIDUAL')).toBe('Equipos que cambian cada fecha')
+    }
+  })
+
+  it('el empate sigue como entre amigos: fútbol sí, básquet no', () => {
+    expect(SPORTS.FUTBOL.allowsDraw).toBe(true)
+    expect(SPORTS.BASQUET.allowsDraw).toBe(false)
+    expect(SPORTS.FUTBOL.family).toBe('goals')
+    expect(SPORTS.BASQUET.family).toBe('goals')
+    expect(SPORTS.FUTBOL.unit).toBe('goles')
+    expect(SPORTS.BASQUET.unit).toBe('puntos')
+  })
+
+  it('sólo fútbol y básquet juegan fechas por equipos; un id fuera del registro, no', () => {
+    expect(SPORT_IDS.filter((id) => isTeamsSport(id))).toEqual(['FUTBOL', 'BASQUET'])
+    expect(isTeamsSport('TEJO')).toBe(false)
+    expect(isRankingSport('FUTBOL')).toBe(false)
   })
 })

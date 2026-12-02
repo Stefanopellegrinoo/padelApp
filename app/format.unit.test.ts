@@ -10,6 +10,10 @@ describe('matchdayFormatLabel', () => {
     expect(matchdayFormatLabel({ kind: 'RANKING' })).toBe('Ranking por pinos')
   })
 
+  it('la fecha por equipos (equipos.md) se nombra "Dos equipos"', () => {
+    expect(matchdayFormatLabel({ kind: 'TEAMS' })).toBe('Dos equipos')
+  })
+
   it('los formatos de siempre no cambian', () => {
     expect(matchdayFormatLabel({ kind: 'ROUND_ROBIN' })).toBe('Todos contra todos')
     expect(matchdayFormatLabel({ kind: 'GROUPS_KNOCKOUT', groups: 2, qualifiersPerGroup: 2 })).toBe('2 grupos + llave')

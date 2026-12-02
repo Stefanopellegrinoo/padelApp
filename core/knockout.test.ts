@@ -726,3 +726,11 @@ describe('una fecha por ranking (bowling, S4) no arma partidos', () => {
     expect(resolveFormato({ kind: 'RANKING' }, 8, 1, 66)).toEqual({ kind: 'RANKING' })
   })
 })
+
+describe('una fecha por equipos (equipos.md) es un solo partido', () => {
+  it('promete un partido y no está en el menú del armado', () => {
+    expect(matchCountForFormat({ kind: 'TEAMS' }, 10)).toBe(1)
+    expect(formatoOfrecible({ kind: 'TEAMS' }, 10, 66)).toBe(false)
+    expect(resolveFormato({ kind: 'TEAMS' }, 10, 1, 66)).toEqual({ kind: 'TEAMS' })
+  })
+})

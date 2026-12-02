@@ -178,6 +178,12 @@ export type MatchdayFormat =
    * (`formato_default`) y la fecha lo hereda.
    */
   | { readonly kind: 'RANKING' }
+  /**
+   * Dos equipos, A y B, que se arman ese día y juegan un partido (fútbol y
+   * básquet, odd/tasks/equipos.md). Como `RANKING`, no se elige en el armado:
+   * lo trae la ficha y la fecha lo hereda (`core/teams.ts`).
+   */
+  | { readonly kind: 'TEAMS' }
 
 /** Lo que guarda `disciplines.formato_default` y, mientras la fecha está en DRAFT, `matchdays.formato`. */
 export type MatchdayFormatSetting = MatchdayFormat | { readonly kind: 'AUTO' }

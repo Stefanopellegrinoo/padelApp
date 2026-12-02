@@ -193,6 +193,7 @@ export default async function FechasPage({ params }: PageProps) {
             sportName={sportName}
             sideSize={discipline.pairSize}
             squadSize={discipline.config.squadSize}
+            teams={discipline.formatoDefault.kind === 'TEAMS'}
           />
         )}
 

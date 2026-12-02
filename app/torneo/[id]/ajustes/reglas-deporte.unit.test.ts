@@ -121,6 +121,40 @@ describe('ReglasDeporte — la tarjeta', () => {
   })
 })
 
+describe('ReglasDeporte — fútbol por equipos (equipos.md)', () => {
+  it('la modalidad, los puntos de ganar y empatar en palabras, y ningún casillero de puesto', async () => {
+    const page = await montar({
+      kind: 'FUTBOL',
+      pairSize: 1,
+      allowsDraw: true,
+      rules: rulesFromSeed(fichaSeed('FUTBOL', 10, 'INDIVIDUAL')),
+    })
+    const text = page.textContent ?? ''
+
+    expect(text).toContain('Equipos que cambian cada fecha')
+    expect(text).toContain('Cada fecha la juegan dos equipos que se arman ese día.')
+    expect(text).toContain('Ganar da 3 puntos a cada jugador; empatar, 1. Los invitados juegan pero no suman.')
+    expect(text).not.toContain('Puntos por puesto')
+    expect(text).not.toContain('1°')
+  })
+
+  it('la hoja trae ganar, empatar y perder, y guardar un cambio manda los puntos nuevos', async () => {
+    const rules = rulesFromSeed(fichaSeed('FUTBOL', 10, 'INDIVIDUAL'))
+    const page = await montar({ kind: 'FUTBOL', pairSize: 1, allowsDraw: true, rules })
+
+    await tocar(botonDe(page, 'Personalizar reglas'))
+    const ganar = page.querySelector('[data-stepper="teamWin"]')
+    expect(ganar).not.toBeNull()
+    expect(page.querySelector('[data-stepper="teamDraw"]')).not.toBeNull()
+    expect(page.querySelector('[data-stepper="teamLoss"]')).not.toBeNull()
+    await tocar(botonDe(ganar!, '+'))
+    await tocar(botonDe(page, 'Listo'))
+
+    expect(saveDisciplineRules).toHaveBeenCalledOnce()
+    expect(saveDisciplineRules.mock.calls[0]?.[3]).toMatchObject({ config: { teamPoints: { win: 4, draw: 1, loss: 0 } } })
+  })
+})
+
 describe('ReglasDeporte — la hoja', () => {
   it('abre con lo GUARDADO del torneo, nunca con la ficha, y trae el aviso junto a "Listo"', async () => {
     const page = await montar()

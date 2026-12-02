@@ -1,7 +1,7 @@
 'use client'
 
 import { useId, type ReactNode } from 'react'
-import { fichaLine, isRankingSport, isSportId, modalityLabel, sportLabel, sportOf, type Modality, type SideSize } from '@/core'
+import { fichaLine, isRankingSport, isSportId, isTeamsSport, modalityLabel, sportLabel, sportOf, type Modality, type SideSize } from '@/core'
 import type { DisciplineRules } from './personalizar-reglas-state'
 import { modalityHint, offeredModalities, primeraFechaKey, type PrimeraFecha } from './tarjeta-state'
 
@@ -122,7 +122,7 @@ export function TarjetaDeporte({
                 </Opcion>
               ))}
             </div>
-            <p className={AYUDA}>{modalityHint(modality)}</p>
+            <p className={AYUDA}>{modalityHint(modality, kind)}</p>
           </div>
         )}
 
@@ -130,8 +130,9 @@ export function TarjetaDeporte({
           <p className="rounded-btn bg-live-bg px-3.5 py-3 text-[15px] font-semibold text-live">{warning}</p>
         )}
 
-        {/* Bowling (S4): cada fecha es un ranking por pinos, no hay parejas ni cruces que armar. */}
-        {!isRankingSport(kind) && (
+        {/* Bowling (S4): cada fecha es un ranking por pinos, no hay parejas ni cruces que armar. Por
+            equipos (fútbol, básquet) la primera fecha va al azar: todavía no hay tabla. */}
+        {!isRankingSport(kind) && !isTeamsSport(kind) && (
           <div>
             <p id={fechaId} className={`${PREGUNTA} mb-2`}>
               ¿Cómo se arma la primera fecha?

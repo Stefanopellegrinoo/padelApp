@@ -55,3 +55,16 @@ describe('defaultSignupCap', () => {
     expect(defaultSignupCap(65, 1)).toBe(MAX_SIGNUP_CAP)
   })
 })
+
+describe('defaultSignupCap por equipos (equipos.md, S3)', () => {
+  it('sugiere 10, sea cual sea el plantel, y sin la regla del par', () => {
+    expect(defaultSignupCap(6, 1, true)).toBe(10)
+    expect(defaultSignupCap(15, 1, true)).toBe(10)
+    expect(signupCapError(11, 1)).toBeNull()
+  })
+
+  it('sin equipos sigue siendo el plantel', () => {
+    expect(defaultSignupCap(7, 1)).toBe(7)
+    expect(defaultSignupCap(7, 1, false)).toBe(7)
+  })
+})

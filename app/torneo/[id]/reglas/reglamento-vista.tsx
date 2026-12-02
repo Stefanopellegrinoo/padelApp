@@ -6,6 +6,7 @@ const ROTULOS: Record<ReglamentoKey, string> = {
   partido: 'Partido',
   fecha: 'Formato',
   puntos: 'Puntos por puesto',
+  puntosEquipo: 'Puntos',
   temporada: 'Temporada',
   desempate: 'Empate en puntos',
   masters: 'Masters',

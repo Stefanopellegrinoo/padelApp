@@ -41,13 +41,15 @@ interface AbrirFechaProps {
   sideSize: SideSize
   /** El plantel de la disciplina: el cupo con que arranca "Por link". */
   squadSize: number
+  /** Fechas por equipos (fútbol, básquet): el cupo arranca en 10 (`defaultSignupCap`). */
+  teams?: boolean
 }
 
-export function AbrirFecha({ seasonId, disciplineId, number, sportName, sideSize, squadSize }: AbrirFechaProps) {
+export function AbrirFecha({ seasonId, disciplineId, number, sportName, sideSize, squadSize, teams = false }: AbrirFechaProps) {
   const [playedOn, setPlayedOn] = useState(today)
   // "A mano" es lo de siempre y no manda cupo; "Por link" manda el del stepper.
   const [byLink, setByLink] = useState(false)
-  const [cap, setCap] = useState(() => defaultSignupCap(squadSize, sideSize))
+  const [cap, setCap] = useState(() => defaultSignupCap(squadSize, sideSize, teams))
   const [error, setError] = useState<string | null>(null)
   // El `useState` de arriba corre TAMBIÉN en el servidor (este componente es
   // cliente, pero Next igual lo renderiza del lado del server para el HTML

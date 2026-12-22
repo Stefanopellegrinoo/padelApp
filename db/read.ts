@@ -689,6 +689,51 @@ export async function matchdayTeamScoreOf(supabase: Client, matchdayId: string):
   return a === undefined || b === undefined ? null : { A: a, B: b }
 }
 
+/** Quién hizo goles (o puntos) en una fecha por equipos, invitados incluidos; quien no hizo no está. */
+export async function matchdayPlayerGoalsOf(supabase: Client, matchdayId: string): Promise<Map<EntryId, number>> {
+  const { data, error } = await supabase
+    .from('matchday_player_goals')
+    .select('entry_id, goals')
+    .eq('matchday_id', matchdayId)
+  if (error) throw new EdgeError(`No se pudieron leer los goles: ${error.message}`)
+  return new Map((data ?? []).map((row) => [row.entry_id, row.goals]))
+}
+
+/**
+ * Los goles por jugador de las fechas cerradas de una disciplina por equipos,
+ * por número de fecha (invitados incluidos). Una fecha sin goles anotados no
+ * está. Para los totales de la temporada, `goalTotals` (core/teams.ts).
+ */
+export async function closedPlayerGoalsOf(
+  supabase: Client,
+  disciplineId: DisciplineId,
+): Promise<Map<number, Map<EntryId, number>>> {
+  const { data: closed, error: closedError } = await supabase
+    .from('matchdays')
+    .select('id, number')
+    .eq('discipline_id', disciplineId)
+    .eq('status', 'CLOSED')
+    .eq('kind', 'REGULAR')
+  if (closedError) throw new EdgeError(`No se pudieron leer las fechas cerradas: ${closedError.message}`)
+  const numberOf = new Map((closed ?? []).map((row) => [row.id, row.number]))
+  const result = new Map<number, Map<EntryId, number>>()
+  if (numberOf.size === 0) return result
+
+  const { data, error } = await supabase
+    .from('matchday_player_goals')
+    .select('matchday_id, entry_id, goals')
+    .in('matchday_id', [...numberOf.keys()])
+  if (error) throw new EdgeError(`No se pudieron leer los goles: ${error.message}`)
+  for (const row of data ?? []) {
+    const number = numberOf.get(row.matchday_id)
+    if (number === undefined) continue
+    const bucket = result.get(number)
+    if (bucket === undefined) result.set(number, new Map([[row.entry_id, row.goals]]))
+    else bucket.set(row.entry_id, row.goals)
+  }
+  return result
+}
+
 /**
  * Los totales de una fecha por ranking (bowling, S4), por asiento. Vacío para
  * una fecha de partidos, o para quien no ve la temporada (RLS). Trae también

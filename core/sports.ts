@@ -289,6 +289,12 @@ export function unitOf(kind: string, format: MatchFormat): string {
   return format.openScore ? 'goles' : 'games'
 }
 
+/** "1 gol" / "2 goles", "1 punto" / "2 puntos": `unit` es lo que devuelve `unitOf`. */
+export function scoreCount(count: number, unit: string): string {
+  if (count !== 1) return `${count} ${unit}`
+  return `1 ${unit === 'goles' ? 'gol' : unit.replace(/s$/, '')}`
+}
+
 /** Tupla literal a propósito (`TournamentSport` necesita las claves exactas); el orden del registro es el de los chips. */
 export const TOURNAMENT_SPORTS = [
   'PADEL', 'PING_PONG', 'FIFA', 'TENIS', 'FUTBOL_TENIS', 'POOL', 'BEER_PONG', 'AJEDREZ', 'BOWLING', 'FUTBOL', 'BASQUET',

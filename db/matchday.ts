@@ -1822,12 +1822,32 @@ export async function saveTeamScore(supabase: Client, matchdayId: string, score:
     { onConflict: 'matchday_id,team' },
   )
   if (error !== null) {
+    // P0001: el tope de los goles por jugador (0138) ya viene en castellano.
+    if (error.code === 'P0001') throw new EdgeError(error.message)
     throw new EdgeError(
       error.code === '42501'
         ? 'No se pudo guardar el resultado: no podés cargar en esta fecha.'
         : `No se pudo guardar el resultado: ${error.message}`,
     )
   }
+}
+
+/**
+ * Guarda quién hizo los goles (o puntos) de una fecha por equipos: reemplaza
+ * TODOS los de la fecha de una vez; un 0, o no nombrarlo, lo deja sin goles.
+ * `save_player_goals` (0140) chequea permiso, estado y valores, y el tope
+ * contra el resultado lo exige la base (0138); sus mensajes van tal cual.
+ */
+export async function savePlayerGoals(
+  supabase: Client,
+  matchdayId: string,
+  goals: ReadonlyMap<string, number>,
+): Promise<void> {
+  const { error } = await supabase.rpc('save_player_goals', {
+    p_matchday: matchdayId,
+    p_goals: Object.fromEntries(goals),
+  })
+  if (error !== null) throw new EdgeError(error.message)
 }
 
 /**

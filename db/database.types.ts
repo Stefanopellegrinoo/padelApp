@@ -664,6 +664,35 @@ export type Database = {
           },
         ]
       }
+      matchday_player_goals: {
+        Row: {
+          entry_id: string
+          goals: number
+          matchday_id: string
+          season_id: string
+        }
+        Insert: {
+          entry_id: string
+          goals: number
+          matchday_id: string
+          season_id: string
+        }
+        Update: {
+          entry_id?: string
+          goals?: number
+          matchday_id?: string
+          season_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "matchday_player_goals_matchday_id_entry_id_season_id_fkey"
+            columns: ["matchday_id", "entry_id", "season_id"]
+            isOneToOne: false
+            referencedRelation: "matchday_team_members"
+            referencedColumns: ["matchday_id", "entry_id", "season_id"]
+          },
+        ]
+      }
       matchday_scores: {
         Row: {
           entry_id: string
@@ -1288,6 +1317,10 @@ export type Database = {
           p_winner_side: string
         }
         Returns: string
+      }
+      save_player_goals: {
+        Args: { p_goals: Json; p_matchday: string }
+        Returns: undefined
       }
       search_players_by_username: {
         Args: { p_query: string }

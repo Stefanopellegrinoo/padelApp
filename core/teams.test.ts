@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  goalTotals,
   DEFAULT_TEAM_POINTS,
   computeTeamAwards,
   splitTeams,
@@ -151,5 +152,19 @@ describe('withPlayedLosses: perder con 0 es haber jugado', () => {
     const awards = new Map()
     expect(withPlayedLosses(awards, results).get(1)?.map((award) => award.entryId)).toEqual(['a', 'b'])
     expect(awards.size).toBe(0)
+  })
+})
+
+describe('goalTotals', () => {
+  it('suma las fechas, sólo el plantel, de mayor a menor y sin ceros', () => {
+    const byMatchday = new Map([
+      [1, new Map([['a', 1], ['b', 2], ['invitado', 9]])],
+      [2, new Map([['a', 3]])],
+    ])
+    expect(goalTotals(byMatchday, ['c', 'b', 'a'])).toEqual([
+      { entryId: 'a', goals: 4 },
+      { entryId: 'b', goals: 2 },
+    ])
+    expect(goalTotals(new Map(), ['a'])).toEqual([])
   })
 })

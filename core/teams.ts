@@ -139,6 +139,22 @@ export function teamTallies(results: readonly TeamResult[], squad: readonly Entr
 }
 
 /**
+ * Los goles (o puntos) de la temporada por jugador del plantel, de mayor a
+ * menor y sin los que no tienen; a igualdad, en el orden de `squad`. Los
+ * invitados no están en `squad`, así que no entran.
+ */
+export function goalTotals(
+  goalsByMatchday: ReadonlyMap<number, ReadonlyMap<EntryId, number>>,
+  squad: readonly EntryId[],
+): Array<{ entryId: EntryId; goals: number }> {
+  const matchdays = [...goalsByMatchday.values()]
+  return squad
+    .map((entryId) => ({ entryId, goals: matchdays.reduce((sum, byEntry) => sum + (byEntry.get(entryId) ?? 0), 0) }))
+    .filter((row) => row.goals > 0)
+    .sort((a, b) => b.goals - a.goals)
+}
+
+/**
  * Los premios de cada fecha con quien la jugó y no cobró: perder con 0 no deja
  * fila guardada (`computeTeamAwards`), y sin ella la Tabla y el perfil leían
  * esa fecha como una ausencia. No cambia el total de nadie. Los invitados

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { defaultConfig, disciplineProfile, fichaSeed } from './config'
 import {
+  scoreCount,
   MODALITY_ORDER,
   SPORTS,
   SPORT_TONOS,
@@ -324,5 +325,12 @@ describe('fútbol y básquet por equipos (equipos.md, S3)', () => {
     expect(SPORT_IDS.filter((id) => isTeamsSport(id))).toEqual(['FUTBOL', 'BASQUET'])
     expect(isTeamsSport('TEJO')).toBe(false)
     expect(isRankingSport('FUTBOL')).toBe(false)
+  })
+})
+
+describe('scoreCount', () => {
+  it('singular y plural de goles y puntos', () => {
+    expect([0, 1, 2].map((n) => scoreCount(n, 'goles'))).toEqual(['0 goles', '1 gol', '2 goles'])
+    expect([0, 1, 12].map((n) => scoreCount(n, 'puntos'))).toEqual(['0 puntos', '1 punto', '12 puntos'])
   })
 })

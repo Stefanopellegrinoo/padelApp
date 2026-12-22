@@ -263,6 +263,48 @@ describe('el tope: nunca más que el equipo', () => {
     expect(await matchdayTeamScoreOf(scene.admin.client, id)).toEqual({ A: 5, B: 0 })
   })
 
+  it('mudar el resultado a otra fecha en juego no deja goles sin su resultado', async () => {
+    const admin = await createTestUser()
+    const { seasonId, entryIds } = await createSeason({
+      admin,
+      config: CONFIG,
+      squad: await fillerPlayers(4),
+      disciplines: ['FUTBOL', 'BASQUET'].map((kind) => ({
+        kind, config: CONFIG, pairSize: 1, allowsDraw: true, formatoDefault: TEAMS,
+      })),
+    })
+    const { data: disciplines } = await adminClient()
+      .from('disciplines').select('id').eq('season_id', seasonId).order('position')
+    const [from, to] = await Promise.all(
+      disciplines!.map(({ id }) =>
+        openFecha({ admin, seasonId, disciplineId: id as DisciplineId, squad: entryIds, player: admin }, entryIds),
+      ),
+    )
+    await saveTeamScore(admin.client, from!, { A: 5, B: 3 })
+    const { A } = await matchdayTeamsOf(admin.client, from!)
+    await savePlayerGoals(admin.client, from!, goals([A[0]!, 3]))
+
+    const moved = await admin.client
+      .from('matchday_team_scores').update({ matchday_id: to! }).eq('matchday_id', from!).eq('team', 'A')
+
+    expect(moved.error?.message).toBe('Los goles anotados del equipo A suman 3. Corregilos antes de bajar el resultado.')
+    expect(await matchdayTeamScoreOf(admin.client, from!)).toEqual({ A: 5, B: 3 })
+    expect(await matchdayTeamScoreOf(admin.client, to!)).toBeNull()
+  })
+
+  it('con el resultado de un solo equipo, escribir derecho en la tabla tampoco anota', async () => {
+    const scene = await teamsSeason()
+    const id = await openFecha(scene, scene.squad.slice(0, 4))
+    const { A } = await matchdayTeamsOf(scene.admin.client, id)
+    const score = await scene.admin.client
+      .from('matchday_team_scores').insert({ matchday_id: id, team: 'A', season_id: scene.seasonId, goals: 5 })
+    expect(score.error).toBeNull()
+    const insert = await scene.admin.client
+      .from('matchday_player_goals').insert({ matchday_id: id, entry_id: A[0]!, season_id: scene.seasonId, goals: 2 })
+    expect(insert.error?.message).toBe('Falta cargar el resultado de los equipos.')
+    expect(await goalRows(id)).toEqual({})
+  })
+
   it('con un solo gol anotado, el aviso al bajar va en singular', async () => {
     const { scene, id, a1 } = await playedFecha()
     await savePlayerGoals(scene.admin.client, id, goals([a1, 1]))

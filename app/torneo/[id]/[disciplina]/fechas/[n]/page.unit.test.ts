@@ -1784,6 +1784,15 @@ describe('una fecha por equipos (odd/tasks/equipos.md)', () => {
       expect(await plano()).not.toContain('¿Quién hizo')
     })
 
+    it('0 a 0: no hay goles que repartir, no hay tarjeta', async () => {
+      conGoles()
+      escena.teamScore = { A: 0, B: 0 }
+      escena.playerGoals = new Map()
+      const html = await plano()
+      expect(html).toContain('Guardar resultado')
+      expect(html).not.toContain('¿Quién hizo')
+    })
+
     it('quien no puede cargar ve los goles, sin campos', async () => {
       conGoles()
       escena.isAdmin = false

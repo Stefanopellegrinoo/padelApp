@@ -13,6 +13,7 @@ import {
   tallyPlayers,
   teamTallies,
   titleStreaks,
+  scoreCount,
   unitOf,
   withPlayedLosses,
   type Award,
@@ -683,8 +684,8 @@ export default async function StatsPage({ params, searchParams }: PageProps) {
                     gente={gente}
                     value={
                       <span className="font-cond shrink-0 text-[34px] text-sport">
-                        {scorer.goals}
-                        <span className="sr-only"> {unit}</span>
+                        <span aria-hidden="true">{scorer.goals}</span>
+                        <span className="sr-only">{scoreCount(scorer.goals, unit)}</span>
                       </span>
                     }
                   />

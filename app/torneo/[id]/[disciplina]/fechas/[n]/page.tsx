@@ -469,7 +469,8 @@ export default async function FechaDetailPage({ params }: PageProps) {
           </section>
         )}
 
-        {canLoad && score !== null && (
+        {/* 0 a 0 no tiene goles que repartir. */}
+        {canLoad && score !== null && score.A + score.B > 0 && (
           <GolesPorJugador
             seasonId={seasonId}
             matchdayId={matchday.id}

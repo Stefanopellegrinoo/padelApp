@@ -12,12 +12,21 @@
  * alguien arregle una sola para que las otras queden abiertas.
  */
 export function safeNextPath(value: string | null | undefined): string {
-  if (typeof value !== 'string' || !value.startsWith('/')) return '/'
-  // Se resuelve con el mismo parser de URL que usa el navegador, en vez de
-  // listar a mano los trucos (`//`, `/\`, un tab en el medio...): si el host
-  // sigue siendo el nuestro, es una ruta de esta app.
+  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) return '/'
+  // La barra invertida el navegador la lee como `/`. Tabs y saltos de línea los borra, y en el
+  // header del redirect son un error. Una ruta de esta app no lleva ninguno.
+  if (/[\x00-\x1f\\]/.test(value)) return '/'
+  // Se resuelve como lo haría el navegador y se exige que no cambie de sitio:
+  // así caen `//host` y también `/\host`, que el navegador normaliza a `//host`
+  // y una comparación de prefijos deja pasar. Y que el path resuelto no empiece
+  // con `//`: `/..//host` es del mismo sitio, pero deja `//host`, que el router
+  // de Next reusa como URL. Se devuelve `value` y no el path resuelto, que en
+  // ese caso sería justo `//host`.
+  // `new URL` tira con un host inválido (`//%%`): eso tampoco es una ruta propia.
+  const base = 'http://padel.invalid'
   try {
-    return new URL(value, 'http://app.invalid').host === 'app.invalid' ? value : '/'
+    const url = new URL(value, base)
+    return url.origin === base && !url.pathname.startsWith('//') ? value : '/'
   } catch {
     return '/'
   }

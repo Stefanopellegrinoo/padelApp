@@ -4,7 +4,7 @@ import {
   MAX_EMAIL_LENGTH,
   MAX_PASSWORD_LENGTH,
 } from '@/core/input-limits'
-import { MIN_PASSWORD, signInError, signUpError, signUpUsernameError } from './validate'
+import { MIN_PASSWORD, signInError, signUpError, signUpUsernameError, emailError } from './validate'
 
 const VALID_NAME = 'Juan Pérez'
 const VALID_EMAIL = 'juan@example.com'
@@ -87,5 +87,13 @@ describe('signInError', () => {
     expect(signInError(VALID_EMAIL, 'a'.repeat(MAX_PASSWORD_LENGTH + 1))).toBe(
       'Mail o contraseña incorrectos.',
     )
+  })
+})
+
+describe('emailError', () => {
+  it('un mail gigante se rechaza por el largo, sin pasar por la expresión regular', () => {
+    const start = performance.now()
+    expect(emailError(`a@${'a.'.repeat(50_000)}@`)).toBe('Escribí un mail válido, con @ y dominio.')
+    expect(performance.now() - start).toBeLessThan(100)
   })
 })

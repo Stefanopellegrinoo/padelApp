@@ -18,19 +18,28 @@ const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
  * que la action se limite a traducir el error a `FormState`.
  */
 
+/** Lo que está mal en un mail que se va a usar para mandar algo, o `null`. */
+export function emailError(email: string): string | null {
+  // El largo primero: con un texto enorme la expresión regular tarda segundos.
+  return email.length <= MAX_EMAIL_LENGTH && EMAIL.test(email) ? null : 'Escribí un mail válido, con @ y dominio.'
+}
+
+/** Lo que está mal en una contraseña NUEVA (registro y recuperar), o `null`. */
+export function newPasswordError(password: string): string | null {
+  if (password.length < MIN_PASSWORD) return `Mínimo ${MIN_PASSWORD} caracteres.`
+  if (password.length > MAX_PASSWORD_LENGTH) {
+    return `La contraseña no puede pasar de ${MAX_PASSWORD_LENGTH} caracteres.`
+  }
+  return null
+}
+
 /** El mensaje de error del registro, o `null` si está todo bien. */
 export function signUpError(displayName: string, email: string, password: string): string | null {
   if (displayName.length === 0) return 'Escribí tu nombre.'
   if (displayName.length > MAX_DISPLAY_NAME_LENGTH) {
     return `Tu nombre no puede pasar de ${MAX_DISPLAY_NAME_LENGTH} caracteres.`
   }
-  if (email.length === 0 || !EMAIL.test(email)) return 'Escribí un mail válido, con @ y dominio.'
-  if (email.length > MAX_EMAIL_LENGTH) return 'Escribí un mail válido, con @ y dominio.'
-  if (password.length < MIN_PASSWORD) return `Mínimo ${MIN_PASSWORD} caracteres.`
-  if (password.length > MAX_PASSWORD_LENGTH) {
-    return `La contraseña no puede pasar de ${MAX_PASSWORD_LENGTH} caracteres.`
-  }
-  return null
+  return emailError(email) ?? newPasswordError(password)
 }
 
 /**

@@ -1,11 +1,14 @@
 'use client'
 
 import { useEffect, useState, useTransition } from 'react'
-import type { DisciplineId } from '@/core'
+import { MAX_SIGNUP_CAP, defaultSignupCap, minSquadFor, type DisciplineId, type SideSize } from '@/core'
+import { button } from '@/app/ui/button'
+import { CampoFecha } from '@/app/ui/campo-fecha'
+import { Stepper } from '@/app/stepper'
 import { openNextMatchday } from '../../actions'
 
 /**
- * Hoy, en el `YYYY-MM-DD` que pide `<input type="date">`, armado con los
+ * Hoy, en el `YYYY-MM-DD` que pide el campo de fecha (`CampoFecha`), armado con los
  * componentes locales: `toISOString()` es UTC y con huso negativo devuelve ayer.
  *
  * Se exporta para poder probarla: lo que hay que garantizar es que use los
@@ -34,10 +37,19 @@ interface AbrirFechaProps {
   number: number
   /** Sólo con 2+ deportes en la temporada: "Abrir fecha 3 de Ping pong". Con uno, no hay nada que aclarar. */
   sportName?: string
+  /** De a cuántos es un lado: fija el piso del cupo y si va de a 2. */
+  sideSize: SideSize
+  /** El plantel de la disciplina: el cupo con que arranca "Por link". */
+  squadSize: number
+  /** Fechas por equipos (fútbol, básquet): el cupo arranca en 10 (`defaultSignupCap`). */
+  teams?: boolean
 }
 
-export function AbrirFecha({ seasonId, disciplineId, number, sportName }: AbrirFechaProps) {
+export function AbrirFecha({ seasonId, disciplineId, number, sportName, sideSize, squadSize, teams = false }: AbrirFechaProps) {
   const [playedOn, setPlayedOn] = useState(today)
+  // "A mano" es lo de siempre y no manda cupo; "Por link" manda el del stepper.
+  const [byLink, setByLink] = useState(false)
+  const [cap, setCap] = useState(() => defaultSignupCap(squadSize, sideSize, teams))
   const [error, setError] = useState<string | null>(null)
   // El `useState` de arriba corre TAMBIÉN en el servidor (este componente es
   // cliente, pero Next igual lo renderiza del lado del server para el HTML
@@ -58,37 +70,62 @@ export function AbrirFecha({ seasonId, disciplineId, number, sportName }: AbrirF
   const open = () => {
     setError(null)
     startTransition(async () => {
-      const result = await openNextMatchday(seasonId, disciplineId, playedOn)
+      const result = byLink
+        ? await openNextMatchday(seasonId, disciplineId, playedOn, cap)
+        : await openNextMatchday(seasonId, disciplineId, playedOn)
       if (!result.ok) setError(result.error)
     })
   }
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex items-center gap-2">
-        {/* Sin label: el control nativo ya se explica (decisión registrada 7). */}
-        <input
-          type="date"
-          value={playedOn}
-          onChange={(event) => setPlayedOn(event.target.value)}
-          className="rounded-field border border-line bg-surface p-[13px] text-[16px] font-bold outline-none"
-        />
-        <button
-          type="button"
-          onClick={open}
-          disabled={blocked}
-          className={`flex-1 rounded-field p-4 text-[15px] font-extrabold ${
-            blocked ? 'bg-chip text-muted' : 'bg-accent text-accent-text'
-          }`}
-        >
-          Abrir fecha {number}
-          {/* Renglón propio y más chico: al lado del selector de fecha no entra en uno. */}
-          {sportName !== undefined && <span className="block text-[11.5px] font-bold"> de {sportName}</span>}
-        </button>
+      {/* El día arriba, a lo ancho, y el botón abajo: uno al lado del otro no
+          entran en un teléfono de 320 px. */}
+      <CampoFecha value={playedOn} onChange={setPlayedOn} label="Día de la fecha" kicker="Se juega el" />
+      <p className="mt-2 text-[15px] font-semibold text-muted">Quién viene</p>
+      <div role="radiogroup" aria-label="Quién viene" className="flex gap-2">
+        {[false, true].map((option) => (
+          <button
+            key={String(option)}
+            type="button"
+            role="radio"
+            aria-checked={byLink === option}
+            onClick={() => setByLink(option)}
+            className={`${button(byLink === option ? 'primary' : 'secondary')} flex-1`}
+          >
+            {option ? 'Por link' : 'A mano'}
+          </button>
+        ))}
       </div>
+      {byLink && (
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-[17px] font-bold">Cupo</span>
+          <div role="group" aria-label="Cupo">
+            <Stepper
+              value={cap}
+              min={minSquadFor(sideSize)}
+              max={MAX_SIGNUP_CAP}
+              step={sideSize}
+              onChange={setCap}
+            />
+          </div>
+        </div>
+      )}
+      <button
+        type="button"
+        onClick={open}
+        disabled={blocked}
+        className={`${button('primary', { size: 'lg', full: true })} flex-col gap-0 leading-tight`}
+      >
+        Abrir fecha {number}
+        {/* Renglón propio y más chico: el nombre del deporte puede ser largo. */}
+        {sportName !== undefined && <span className="block text-[14px] font-semibold"> de {sportName}</span>}
+      </button>
 
       {error !== null && (
-        <p className="rounded-field bg-live-bg px-3 py-2.5 text-[12.5px] font-bold text-live">{error}</p>
+        <p role="alert" className="rounded-btn bg-live-bg px-3 py-2.5 text-[15px] font-semibold text-live">
+          {error}
+        </p>
       )}
     </div>
   )

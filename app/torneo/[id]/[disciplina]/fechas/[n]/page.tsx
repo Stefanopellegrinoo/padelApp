@@ -1,4 +1,3 @@
-import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import type { ReactNode } from 'react'
 import {
@@ -8,6 +7,7 @@ import {
   computeRanking,
   computeStandings,
   currentPhase,
+  drawIsLegal,
   effectiveMatchFormat,
   groupPhaseMatches,
   groupSides,
@@ -20,9 +20,12 @@ import {
   PHASE_ORDER,
   previousContext,
   resolveDisciplineBySlug,
+  pair,
   sameSide,
+  scoreCount,
   sideWords,
   snapshotForMatchday,
+  sportLabel,
   thirdPlaceNote,
   unitOf,
   usesSetsDiff,
@@ -31,14 +34,21 @@ import {
   type Side,
   type SideSize,
   type SideStanding,
+  type Teams,
 } from '@/core'
 import {
   attendancesOf,
   disciplineOf,
   entriesOf,
   matchdayDetail,
+  matchdayPlayerGoalsOf,
+  matchdayScoresOf,
+  matchdayTeamScoreOf,
+  matchdayTeamsOf,
+  myEntryId,
   pairLocksOf,
   seasonHeader,
+  seasonInviteToken,
   seasonMatchdaysOf,
 } from '@/db/read'
 import { pairingContextFor } from '@/db/matchday'
@@ -48,17 +58,36 @@ import { TablaDelDia } from './tabla-del-dia'
 import { awardsBefore, closedHistory, frozenPointsOf, type FrozenAward } from '@/db/season'
 import { serverClient } from '@/db/server'
 import { EdgeError } from '@/db/errors'
+import { CompartirImagen } from '@/app/compartir-imagen'
 import { matchdayFull } from '@/app/format'
+import { Hero } from '@/app/ui/hero'
 import { Rondas, type RoundMatchVM, type RoundVM } from './rondas'
-import { Armado, type DraftPairVM, type GroupPreviewVM, type GuestPairVM, type GuestVM, type SeatVM } from './armado'
-import { CierreFecha } from './carga'
+import {
+  Armado,
+  type DraftPairVM,
+  type GroupPreviewVM,
+  type GuestPairVM,
+  type GuestVM,
+  type HandPairVM,
+  type SeatVM,
+} from './armado'
+import { CierreFecha, Rayitas, type ParteVM } from './carga'
+import { marcadorDeTarjeta } from './carga-state'
+import { ArmadoPinos, CargaDePinos, TablaDePinos } from './pinos'
+import { ArmadoEquipos, Equipos, GolesPorJugador, ResultadoEquipos } from './equipos'
+import type { EquiposVM } from './equipos-state'
+import { teamsResult } from '../campeon-de-la-fecha'
+import type { ConvocatoriaProps } from './convocatoria'
+import { Anotarse } from './anotarse'
+import { tablaDePinos, type JugadorPinosVM } from './pinos-state'
 import { DiaDeLaFecha } from './dia'
 import { Llave, type LlaveMatchVM } from './llave'
+import { sectionTitle } from './secciones'
 import { MastersDraft, type QualifierVM } from './masters'
 import { SumarInvitado, type GuestPromoteVM, type SumarSeatVM } from './sumar'
 import { guestsToPromote } from './sumar-state'
 import { frozenTableRows, orderMoved } from './tabla-congelada'
-import { formatoNotice, matchdayShape } from './armado-state'
+import { formatoNotice, matchdayShape, matchFormatLabel } from './armado-state'
 
 interface PageProps {
   params: Promise<{ id: string; disciplina: string; n: string }>
@@ -67,19 +96,6 @@ interface PageProps {
 /** Clave estable de un lado, de uno o de dos: el orden de los miembros no importa. */
 function sideKey(side: Side): string {
   return [...members(side)].sort().join('~')
-}
-
-/**
- * Lo que la tarjeta del partido dice de cada lado (R15): con un solo set, sus games/goles/puntos;
- * con más de uno, los SETS ganados — sumar 11-0, 9-11, 9-11 da 29 a 22 y señala al que perdió.
- * `['–', '–']` sin resultado.
- */
-function cardScore(match: MatchResult): [string, string] {
-  if (match.sets.length === 0) return ['–', '–']
-  if (match.sets.length === 1) return [String(match.sets[0]!.gamesA), String(match.sets[0]!.gamesB)]
-  const won = (mine: 'gamesA' | 'gamesB', theirs: 'gamesA' | 'gamesB') =>
-    String(match.sets.filter((set) => set[mine] > set[theirs]).length)
-  return [won('gamesA', 'gamesB'), won('gamesB', 'gamesA')]
 }
 
 /** Ganador del partido por sets, la misma cuenta que usa `computeStandings`. `null` sin resultado. */
@@ -136,29 +152,50 @@ export default async function FechaDetailPage({ params }: PageProps) {
   // plantel equivocado apenas hubiera más de una disciplina por temporada
   // (PR 11). Por eso `entries` se pide DESPUÉS de conocer `matchday`, con su
   // `disciplineId`, y ya no en el `Promise.all` de arriba.
-  const entries = await entriesOf(supabase, seasonId, matchday.disciplineId)
+  // `me`: quién está mirando, para marcar su nombre en amarillo (sólo lo suyo).
+  const [entries, me] = await Promise.all([
+    entriesOf(supabase, seasonId, matchday.disciplineId),
+    myEntryId(supabase, seasonId),
+  ])
 
   const nameOf = new Map(entries.map((entry) => [entry.id, entry.displayName]))
   const sideName = (side: Side) => sideLabel(side, nameOf)
+  // El mismo lado, nombre por nombre: la tarjeta del partido marca el tuyo.
+  const sideParts = (side: Side): ParteVM[] =>
+    members(side).map((entryId) => ({ name: nameOf.get(entryId) ?? '?', vos: entryId === me }))
+  const isMine = (side: Side) => me !== null && includes(side, me)
 
-  const kicker =
+  // El estado, y el día como dato al lado ("En juego, jueves 5 de marzo").
+  // Por link (convocatorias), el armado lo ve todo el plantel: se están anotando.
+  const kicker = [
     matchday.status === 'DRAFT'
-      ? 'Armando · sólo vos la ves'
+      ? (matchday.signupCap ?? null) !== null
+        ? 'Anotándose'
+        : 'Armando, sólo vos la ves'
       : matchday.status === 'OPEN'
-        ? `En juego${matchday.playedOn !== null ? ` · ${matchdayFull(matchday.playedOn)}` : ''}`
-        : `Cerrada${matchday.playedOn !== null ? ` · ${matchdayFull(matchday.playedOn)}` : ''}`
+        ? 'En juego'
+        : 'Cerrada',
+    ...(matchday.playedOn !== null && matchday.status !== 'DRAFT' ? [matchdayFull(matchday.playedOn)] : []),
+  ].join(', ')
 
   // El vocabulario de la disciplina: un lado de uno no es "una pareja".
   const sideWord = sideWords(discipline.pairSize).many
 
-  // "Fecha 3 · 1 set a 6 games" en la cabecera de una fecha fuera del armado
-  // que se juega distinto que el deporte (§7). Lo calcula la rama no-DRAFT.
+  // "1 set a 6 games" en la cabecera de una fecha fuera del armado que se
+  // juega distinto que el deporte (§7). Lo calcula la rama no-DRAFT.
   let notice: string | null = null
+  // Lo cargado de la fecha en juego, para el encabezado. Lo calcula la rama no-DRAFT.
+  let progress: { total: number; remaining: number } | null = null
+  // Qué cuentan las rayitas del encabezado: partidos, o jugadores con pinos en una fecha por ranking.
+  let progressLabel = 'partidos cargados'
+  // "Compartir" para el grupo: los partidos de la fecha en juego, o el campeón con la
+  // tabla del año en el Masters cerrado. Lo arma la rama no-DRAFT.
+  let compartir: ReactNode = null
 
   let body: ReactNode = (
-    <div className="rounded-card bg-chip p-4 text-center text-[13px] font-[550] text-muted">
+    <p className="rounded-tile bg-surface p-4 text-center text-[15px] text-muted">
       Se está armando. Todavía no hay {sideWord} ni partidos para mostrar.
-    </div>
+    </p>
   )
 
   // El Masters es una fecha más y por eso no tiene ruta propia (decisión
@@ -166,6 +203,316 @@ export default async function FechaDetailPage({ params }: PageProps) {
   // el título, el armado (4 clasificados en vez de asistencias), y la tabla de
   // la fecha cerrada, que deja lugar al campeón del año.
   const isMasters = matchday.kind === 'MASTERS'
+  // Bowling (S4): una fecha sin partidos. Su armado, su carga y su tabla son otros, y viven en `pinos.tsx`.
+  const isRanking = matchday.formato.kind === 'RANKING'
+  // Fútbol y básquet (odd/tasks/equipos.md): dos equipos y un resultado, en `equipos.tsx`.
+  const isTeams = matchday.formato.kind === 'TEAMS'
+
+  // "Reabrir fecha" aparece sólo donde `reopen_matchday` va a decir que sí, y
+  // eso son DOS de sus guardas, no una:
+  //   · no hay una fecha CLOSED posterior (0005_matchday_moves.sql:180-185)
+  //   · no hay otra fecha EN JUEGO (0005:174-179) — una fecha OPEN nunca se
+  //     borra sola, así que ahí el botón falla siempre, y "cerré la 2, abrí
+  //     la 3, vuelvo a mirar la 2" es el camino normal, no un borde.
+  // La tercera guarda —la fecha siguiente en DRAFT— se deja pasar a propósito:
+  // si está vacía, `reopen_matchday` la borra y sigue, que es exactamente el
+  // caso para el que se escribió; si tiene datos, su mensaje es el correcto.
+  //`matchdays` es de TODA la temporada
+  // (`seasonMatchdaysOf`), pero `reopen_matchday` (0018) filtra sus dos
+  // guardas por `discipline_id` — una fecha OPEN o CLOSED de OTRA
+  // disciplina no debe apagar el botón acá.
+  const ownMatchdays = matchdays.filter((candidate) => candidate.disciplineId === matchday.disciplineId)
+  const isLastClosed =
+    !ownMatchdays.some(
+      (candidate) => candidate.status === 'CLOSED' && candidate.number > matchday.number,
+    ) && !ownMatchdays.some((candidate) => candidate.status === 'OPEN' && candidate.id !== matchday.id)
+
+  // `matchdays.signup_cap` (convocatorias): con número, la fecha se llena por link.
+  const signupCap = matchday.signupCap ?? null
+
+  // Los asientos de "Quién viene", para los dos armados. A mano, sin fila de
+  // asistencia es "viene" (el porqué, en el armado de partidos, abajo). Por
+  // link es al revés: viene sólo quien tiene fila `PLAYING` (se anotó, o lo
+  // tildó el admin), y `seedAttendances` no siembra nada.
+  const squadSeats = (attendances: Map<string, 'PLAYING' | 'ABSENT'>): SeatVM[] =>
+    entries
+      .filter((entry) => entry.kind === 'SQUAD')
+      .sort((a, b) => a.seedPosition - b.seedPosition)
+      .map((entry) => ({
+        entryId: entry.id,
+        name: entry.displayName,
+        playing:
+          signupCap !== null ? attendances.get(entry.id) === 'PLAYING' : attendances.get(entry.id) !== 'ABSENT',
+        unanswered: signupCap !== null && !attendances.has(entry.id),
+        vos: entry.id === me,
+      }))
+
+  // La tarjeta "Anotados" de los dos armados, sólo por link. El token del link
+  // de invitación es del admin (RPC `season_invite_token`): se lee sólo acá.
+  const convocatoriaBase = {
+    seasonId,
+    matchdayId: matchday.id,
+    matchdayNumber: matchday.number,
+    sport: sportLabel(discipline.kind),
+    sideSize: discipline.pairSize,
+  }
+  const convocatoriaOf = async (): Promise<Omit<ConvocatoriaProps, 'signed'> | undefined> => {
+    if (signupCap === null) return undefined
+    const token = await seasonInviteToken(supabase, seasonId)
+    return token === null ? undefined : { ...convocatoriaBase, token, cap: signupCap }
+  }
+
+  // El jugador, en una fecha por link en armado (partidos y bowling): la lista
+  // de anotados y "Me anoto". Sin asiento en esta disciplina no hay botón:
+  // `set_my_attendance` igual lo rechazaría.
+  if (signupCap !== null && matchday.status === 'DRAFT' && !header.isAdmin) {
+    const seats = squadSeats(await attendancesOf(supabase, matchday.id))
+    const mine = seats.find((seat) => seat.vos)
+    body = (
+      <Anotarse
+        seasonId={seasonId}
+        matchdayId={matchday.id}
+        cap={signupCap}
+        players={seats.filter((seat) => seat.playing).map((seat) => ({ name: seat.name, vos: seat.vos === true }))}
+        seat={me === null ? null : mine === undefined ? 'otherSport' : mine.playing ? 'playing' : 'free'}
+      />
+    )
+  }
+
+  if (isRanking && matchday.status === 'DRAFT' && header.isAdmin) {
+    const [attendances, scores, convocatoria] = await Promise.all([
+      attendancesOf(supabase, matchday.id),
+      matchdayScoresOf(supabase, matchday.id),
+      convocatoriaOf(),
+    ])
+    body = (
+      <ArmadoPinos
+        convocatoria={convocatoria}
+        seasonId={seasonId}
+        matchdayId={matchday.id}
+        disciplina={disciplina}
+        matchdayNumber={matchday.number}
+        seats={squadSeats(attendances)}
+        loadedScores={scores.size}
+      />
+    )
+  }
+
+  if (isRanking && matchday.status !== 'DRAFT') {
+    const status = matchday.status
+    const [attendances, scores, frozen] = await Promise.all([
+      attendancesOf(supabase, matchday.id),
+      matchdayScoresOf(supabase, matchday.id),
+      // Los puntos CONGELADOS, igual que la tabla de una fecha de partidos: lo que la fecha repartió.
+      status === 'CLOSED' ? frozenPointsOf(supabase, matchday.id) : Promise.resolve(new Map<string, FrozenAward>()),
+    ])
+    // Juega quien está PLAYING (`openMatchday` sembró una fila por asiento antes de abrir). Los
+    // pinos de alguien que después se bajó quedan guardados pero no se muestran ni cuentan.
+    const jugadores: JugadorPinosVM[] = entries
+      .filter((entry) => entry.kind === 'SQUAD' && attendances.get(entry.id) === 'PLAYING')
+      .sort((a, b) => a.seedPosition - b.seedPosition)
+      .map((entry) => ({ entryId: entry.id, name: entry.displayName, vos: entry.id === me, score: scores.get(entry.id) ?? null }))
+    const remaining = jugadores.filter((jugador) => jugador.score === null).length
+    const loaded = jugadores.length - remaining
+    if (status === 'OPEN') {
+      progress = { total: jugadores.length, remaining }
+      progressLabel = 'jugadores con pinos'
+    }
+    const filas = tablaDePinos(jugadores).map((fila) => ({
+      ...fila,
+      pts: status === 'OPEN' ? '—' : String(frozen.get(fila.key)?.points ?? 0),
+    }))
+    if (status === 'CLOSED') {
+      compartir = (
+        <CompartirImagen
+          archivo={`fecha-${matchday.number}`}
+          titulo={`Fecha ${matchday.number}`}
+          subtitulo={`${header.name}${matchday.playedOn !== null ? `, ${matchdayFull(matchday.playedOn)}` : ''}`}
+          filas={filas.map((fila) => ({ nombre: `${fila.puesto}. ${fila.nombre}`, puntos: fila.pts }))}
+        />
+      )
+    }
+    // Cargar: quien organiza, o el plantel con "los jugadores cargan" prendido (0109, `matchday_scores_write`).
+    const canLoad = (header.isAdmin || header.playersCanScore) && status === 'OPEN'
+    const base = disciplineOf(header, matchday.disciplineId).config
+    const unit = unitOf(discipline.kind, base.matchFormat)
+
+    body = (
+      <div className="flex flex-col gap-7">
+        {canLoad && (
+          <section className="flex flex-col gap-2.5">
+            <h2 className="font-titulo text-[20px]">Pinos</h2>
+            <p className="text-[15px] text-muted">Tocá una fila y escribí el total. Enter guarda y pasa al siguiente.</p>
+            <CargaDePinos
+              context={{ seasonId, matchdayId: matchday.id, matchdayNumber: matchday.number }}
+              jugadores={jugadores}
+            />
+          </section>
+        )}
+
+        <section className="flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-titulo text-[24px]">Tabla de la fecha</h2>
+          </div>
+          <TablaDePinos filas={filas} />
+          <p className="text-[15px] text-muted">
+            {status === 'OPEN'
+              ? 'Los puntos se reparten al cerrar la fecha. Los empatados comparten el puesto y los puntos.'
+              : 'Los empatados comparten el puesto y los puntos.'}
+          </p>
+        </section>
+
+        {header.isAdmin && (
+          <CierreFecha
+            context={{
+              seasonId,
+              matchdayId: matchday.id,
+              disciplina,
+              matchdayNumber: matchday.number,
+              format: base.matchFormat,
+              unit,
+            }}
+            status={status}
+            remaining={remaining}
+            total={jugadores.length}
+            canReopen={isLastClosed}
+            loadedResults={loaded}
+            pinos
+          />
+        )}
+      </div>
+    )
+  }
+
+  // Los equipos, dibujables: primero el plantel en su orden y después los
+  // invitados. `matchdayTeamsOf` los trae por `entry_id`.
+  const orderOf = new Map(entries.map((entry) => [entry.id, (entry.kind === 'GUEST' ? entries.length : 0) + entry.seedPosition]))
+  const guestIds = new Set(entries.filter((entry) => entry.kind === 'GUEST').map((entry) => entry.id))
+  const equiposOf = (teams: Teams, pts?: (entryId: string) => string): EquiposVM => {
+    const team = (ids: string[]) =>
+      [...ids]
+        .sort((a, b) => (orderOf.get(a) ?? 0) - (orderOf.get(b) ?? 0))
+        .map((entryId) => ({
+          entryId,
+          name: nameOf.get(entryId) ?? '?',
+          guest: guestIds.has(entryId),
+          vos: entryId === me,
+          ...(pts !== undefined && !guestIds.has(entryId) ? { pts: pts(entryId) } : {}),
+        }))
+    return { A: team(teams.A), B: team(teams.B) }
+  }
+
+  if (isTeams && matchday.status === 'DRAFT' && header.isAdmin) {
+    const [attendances, teams, convocatoria] = await Promise.all([
+      attendancesOf(supabase, matchday.id),
+      matchdayTeamsOf(supabase, matchday.id),
+      convocatoriaOf(),
+    ])
+    body = (
+      <ArmadoEquipos
+        convocatoria={convocatoria}
+        seasonId={seasonId}
+        matchdayId={matchday.id}
+        disciplina={disciplina}
+        matchdayNumber={matchday.number}
+        seats={squadSeats(attendances)}
+        equipos={equiposOf(teams)}
+      />
+    )
+  }
+
+  if (isTeams && matchday.status !== 'DRAFT') {
+    const status = matchday.status
+    const [teams, score, goals, frozen] = await Promise.all([
+      matchdayTeamsOf(supabase, matchday.id),
+      matchdayTeamScoreOf(supabase, matchday.id),
+      matchdayPlayerGoalsOf(supabase, matchday.id),
+      // Lo que la fecha repartió, congelado: los del equipo que perdió con 0 no tienen fila.
+      status === 'CLOSED' ? frozenPointsOf(supabase, matchday.id) : Promise.resolve(new Map<string, FrozenAward>()),
+    ])
+    // Cargar: quien organiza, o el plantel con "los jugadores cargan" prendido (0134, `matchday_team_scores_write`).
+    const canLoad = (header.isAdmin || header.playersCanScore) && status === 'OPEN'
+    const base = disciplineOf(header, matchday.disciplineId).config
+    const resultado = score === null ? null : teamsResult(score)
+    const unit = unitOf(discipline.kind, base.matchFormat)
+    const sinGoles = equiposOf(
+      teams,
+      status === 'CLOSED' ? (entryId) => `${frozen.get(entryId)?.points ?? 0} pts` : undefined,
+    )
+    const conGoles = (team: EquiposVM['A']) =>
+      team.map((miembro) => {
+        const count = goals.get(miembro.entryId)
+        return count === undefined ? miembro : { ...miembro, goles: scoreCount(count, unit) }
+      })
+    const equipos = { A: conGoles(sinGoles.A), B: conGoles(sinGoles.B) }
+
+    body = (
+      <div className="flex flex-col gap-7">
+        {resultado !== null && (
+          <section className="rounded-block bg-surface p-5 text-center">
+            <p className="font-cond text-[56px] leading-none">{resultado.record}</p>
+            {/* Quién ganó se dice al cerrar: en juego el resultado todavía se puede corregir. */}
+            {status === 'CLOSED' && <p className="mt-2 text-[19px] font-bold">{resultado.names}</p>}
+          </section>
+        )}
+
+        {canLoad && (
+          <section className="flex flex-col gap-2.5">
+            <h2 className="font-titulo text-[20px]">Resultado</h2>
+            <ResultadoEquipos
+              seasonId={seasonId}
+              matchdayId={matchday.id}
+              matchdayNumber={matchday.number}
+              score={score}
+              unit={unit}
+            />
+          </section>
+        )}
+
+        {/* 0 a 0 no tiene goles que repartir. */}
+        {canLoad && score !== null && score.A + score.B > 0 && (
+          <GolesPorJugador
+            seasonId={seasonId}
+            matchdayId={matchday.id}
+            matchdayNumber={matchday.number}
+            equipos={equipos}
+            score={score}
+            unit={unit}
+            saved={Object.fromEntries(goals)}
+          />
+        )}
+
+        <section className="flex flex-col gap-3">
+          <h2 className="font-titulo text-[24px]">Equipos</h2>
+          <Equipos equipos={equipos} />
+          <p className="text-[15px] text-muted">
+            {status === 'OPEN'
+              ? 'Los puntos se reparten al cerrar la fecha. Los invitados no suman.'
+              : 'Los invitados no suman puntos.'}
+          </p>
+        </section>
+
+        {header.isAdmin && (
+          <CierreFecha
+            context={{
+              seasonId,
+              matchdayId: matchday.id,
+              disciplina,
+              matchdayNumber: matchday.number,
+              format: base.matchFormat,
+              unit,
+            }}
+            status={status}
+            remaining={score === null ? 1 : 0}
+            total={1}
+            canReopen={isLastClosed}
+            loadedResults={score === null ? 0 : 1}
+            equipos
+          />
+        )}
+      </div>
+    )
+  }
 
   if (isMasters && matchday.status === 'DRAFT' && header.isAdmin) {
     const seedOrder = entries
@@ -205,8 +552,8 @@ export default async function FechaDetailPage({ params }: PageProps) {
   // El armado es del admin y de nadie más: el kicker dice "sólo vos la ves" y
   // `attendances_write` no deja tildar a nadie que no sea admin. Un jugador que
   // llegue a esta URL ve la tarjeta de arriba, que es la verdad para él.
-  if (!isMasters && matchday.status === 'DRAFT' && header.isAdmin) {
-    const [attendances, detail, locks, lastHistory, beforeLastHistory, { fixedTeams }] = await Promise.all([
+  if (!isMasters && !isRanking && !isTeams && matchday.status === 'DRAFT' && header.isAdmin) {
+    const [attendances, detail, locks, lastHistory, beforeLastHistory, { fixedTeams }, convocatoria] = await Promise.all([
       attendancesOf(supabase, matchday.id),
       matchdayDetail(supabase, matchday.id),
       pairLocksOf(supabase, matchday.id),
@@ -214,11 +561,34 @@ export default async function FechaDetailPage({ params }: PageProps) {
       closedHistory(supabase, matchday.disciplineId, matchdayNumber - 2),
       // `fixedTeams` no viaja en `DisciplineHeader`: se pide con `disciplineConfig`, como en Ajustes.
       disciplineConfig(supabase, matchday.disciplineId),
+      convocatoriaOf(),
     ])
 
-    const { defenders, defendersAlreadyRepeated } = previousContext(lastHistory, beforeLastHistory)
-    // Con parejas fijas el sorteo no tiene defensores (`pairingContextFor` los anula): no se dibuja ninguno.
-    const effectiveDefenders = !fixedTeams && defenders !== null && !defendersAlreadyRepeated ? defenders : null
+    const { defenders, defendersAlreadyRepeated, previousPairs } = previousContext(lastHistory, beforeLastHistory)
+    // Las parejas a mano: dos del plantel trabados. Las que tienen un invitado
+    // son de `looseGuests`/`guestPairs`, más abajo.
+    const squadIds = new Set(entries.filter((entry) => entry.kind === 'SQUAD').map((entry) => entry.id))
+    const nameOf = new Map(entries.map((entry) => [entry.id, entry.displayName]))
+    const handPairs: HandPairVM[] = locks
+      .filter((lock) => squadIds.has(lock.a) && squadIds.has(lock.b))
+      .map((lock) => ({
+        lockId: lock.id,
+        a: { entryId: lock.a, name: nameOf.get(lock.a) ?? '' },
+        b: { entryId: lock.b, name: nameOf.get(lock.b) ?? '' },
+        repeated: previousPairs.some((previous) => sameSide(previous, pair(lock.a, lock.b))),
+      }))
+    const handLocked = new Set(handPairs.flatMap((hand) => [hand.a.entryId, hand.b.entryId]))
+    // Con parejas fijas el sorteo no tiene defensores (`pairingContextFor` los
+    // anula), y una pareja a mano que toma a un defensor los disuelve
+    // (`resolveSettled`, core/pairing.ts): en los dos casos no se dibuja ninguno.
+    const effectiveDefenders =
+      !fixedTeams &&
+      defenders !== null &&
+      !defendersAlreadyRepeated &&
+      !handLocked.has(defenders.a) &&
+      !handLocked.has(defenders.b)
+        ? defenders
+        : null
     // Los defensores ya llegan como `Side` (PR19): `previousContext` devuelve
     // `null` en una disciplina de a uno —no hay con quién repetir— así que
     // ningún lado se marca como defensor ahí. Antes esto los subía de `Pair` a
@@ -228,14 +598,7 @@ export default async function FechaDetailPage({ params }: PageProps) {
     // Sin fila de asistencia es "viene": el admin arma la fecha con todos y
     // descuenta a los que avisaron. `seedAttendances` —que corre en cada action,
     // nunca al dibujar— hace que la base opine lo mismo.
-    const seats: SeatVM[] = entries
-      .filter((entry) => entry.kind === 'SQUAD')
-      .sort((a, b) => a.seedPosition - b.seedPosition)
-      .map((entry) => ({
-        entryId: entry.id,
-        name: entry.displayName,
-        playing: attendances.get(entry.id) !== 'ABSENT',
-      }))
+    const seats: SeatVM[] = squadSeats(attendances)
 
     // `entriesOf` trae los invitados de TODAS las fechas de la temporada, por
     // eso el filtro por `matchdayId`.
@@ -368,6 +731,7 @@ export default async function FechaDetailPage({ params }: PageProps) {
         seats={seats}
         looseGuests={looseGuests}
         guestPairs={guestPairs}
+        handPairs={handPairs}
         pairs={draftPairs}
         // El mismo dato que marca el chip "Defensora". La pantalla lo necesita
         // además para la cuenta de invitados que puede el sorteo: `buildPairs`
@@ -381,11 +745,12 @@ export default async function FechaDetailPage({ params }: PageProps) {
         formatDrifted={formatDrifted}
         fixedTeams={fixedTeams}
         groupPreview={groupPreview}
+        convocatoria={convocatoria}
       />
     )
   }
 
-  if (matchday.status !== 'DRAFT') {
+  if (!isRanking && !isTeams && matchday.status !== 'DRAFT') {
     const status = matchday.status
     // Mismo cierre que arriba (Masters): la config es de la disciplina de
     // ESTA fecha, no la [0] de la temporada. Y a cuánto se juega ESTA fecha
@@ -395,7 +760,10 @@ export default async function FechaDetailPage({ params }: PageProps) {
     // La unidad es del deporte, no del formato (§8): games, goles, puntos.
     const unit = unitOf(discipline.kind, config.matchFormat)
     // El Masters no se llama "Fecha N" en ningún lado de la app.
-    notice = isMasters ? null : formatoNotice(matchday.number, config.matchFormat, base.matchFormat, unit)
+    notice =
+      isMasters || formatoNotice(matchday.number, config.matchFormat, base.matchFormat, unit) === null
+        ? null
+        : matchFormatLabel(config.matchFormat, unit)
     const seedOrder = entries
       .filter((entry) => entry.kind === 'SQUAD')
       .sort((a, b) => a.seedPosition - b.seedPosition)
@@ -541,17 +909,23 @@ export default async function FechaDetailPage({ params }: PageProps) {
         return a.round - b.round
       })
       .map((match) => {
-        const [scoreA, scoreB] = cardScore(match)
+        // Lo que dice la tarjeta (R15), con la partida de ajedrez en 1-0 o ½-½ (`marcadorDeTarjeta`).
+        const [scoreA, scoreB] = marcadorDeTarjeta(match.sets, config.matchFormat)
         return {
           key: match.id,
           matchId: match.id,
           fase: match.fase,
           grupo: match.grupo,
-          sideAName: sideName(match.sideA),
-          sideBName: sideName(match.sideB),
+          seccion: sectionTitle(match.fase, match.grupo),
+          pairAName: sideName(match.sideA),
+          pairBName: sideName(match.sideB),
+          pairA: sideParts(match.sideA),
+          pairB: sideParts(match.sideB),
           scoreA,
           scoreB,
           winner: matchWinner(match),
+          sets: match.sets,
+          tablas: drawIsLegal(match.fase, matchday.allowsDraw),
         }
       })
 
@@ -623,6 +997,17 @@ export default async function FechaDetailPage({ params }: PageProps) {
       // línea que diga por qué es él, se lee como un bug.
       const tied = four.filter((entryId) => winsOf(entryId) === wins)
       const others = tied.filter((entryId) => entryId !== championId).map((id) => nameOf.get(id) ?? '?')
+      compartir = (
+        <CompartirImagen
+          archivo="campeon"
+          titulo={`Campeón: ${nameOf.get(championId) ?? '?'}`}
+          subtitulo={header.name}
+          filas={[
+            { nombre: 'Tabla del año', titulo: true },
+            ...ranking.map((row, index) => ({ nombre: `${index + 1}. ${nameOf.get(row.entryId) ?? '?'}`, puntos: row.points })),
+          ]}
+        />
+      )
       champion = {
         name: nameOf.get(championId) ?? '?',
         tiebreak:
@@ -651,15 +1036,21 @@ export default async function FechaDetailPage({ params }: PageProps) {
       const loadedCount = roundMatches.filter((match) => match.sets.length > 0).length
 
       const matches: RoundMatchVM[] = roundMatches.map((match, index) => {
-        const [scoreA, scoreB] = cardScore(match)
+        // Lo que dice la tarjeta (R15), con la partida de ajedrez en 1-0 o ½-½ (`marcadorDeTarjeta`).
+        const [scoreA, scoreB] = marcadorDeTarjeta(match.sets, config.matchFormat)
         return {
           key: `${roundNumber}-${index}`,
           matchId: match.id,
+          seccion: `Ronda ${roundNumber}`,
           pairAName: sideName(match.sideA),
           pairBName: sideName(match.sideB),
+          pairA: sideParts(match.sideA),
+          pairB: sideParts(match.sideB),
           scoreA,
           scoreB,
           winner: matchWinner(match),
+          sets: match.sets,
+          tablas: drawIsLegal(match.fase, matchday.allowsDraw),
         }
       })
 
@@ -672,6 +1063,21 @@ export default async function FechaDetailPage({ params }: PageProps) {
         matches,
       }
     })
+
+    if (status === 'OPEN' && !isGroupsKnockout && totalRounds > 0) {
+      compartir = (
+        <CompartirImagen
+          archivo={`fecha-${matchday.number}-partidos`}
+          titulo={isMasters ? 'Masters' : `Fecha ${matchday.number}`}
+          subtitulo={`${header.name}${matchday.playedOn !== null ? `, ${matchdayFull(matchday.playedOn)}` : ''}`}
+          filas={rounds.flatMap((round) => [
+            { nombre: `Ronda ${round.number}`, titulo: true },
+            ...round.matches.map((match) => ({ nombre: `${match.pairAName}  vs  ${match.pairBName}` })),
+            ...(round.restingPairName !== null ? [{ nombre: `Libre: ${round.restingPairName}` }] : []),
+          ])}
+        />
+      )
+    }
 
     // Cerrar y reabrir son de quien organiza. La fecha cerrada no se carga más
     // —el handoff §9c: "sin botones de carga"—, y sólo se reabre la última
@@ -690,7 +1096,7 @@ export default async function FechaDetailPage({ params }: PageProps) {
     // Excluye un `TERCER_PUESTO` sin jugar (decisiones #3979/#3988): la RPC
     // `close_matchday` (0041) ya tolera cerrar con ese único partido vacío, y
     // el botón "Cerrar fecha" de más abajo tiene que estar de acuerdo — si
-    // no, queda deshabilitado para siempre con "faltan 1 partidos" aunque el
+    // no, queda deshabilitado para siempre con "falta 1 partido" aunque el
     // servidor acepte cerrar. `isUnplayedThirdPlace` (core/knockout.ts): la
     // misma regla vive también en `closeMatchday` (db/matchday.ts) y en 0041
     // (SQL) — refactor sobre PR21 D2, sin esto la regla quedaba escrita tres
@@ -698,6 +1104,12 @@ export default async function FechaDetailPage({ params }: PageProps) {
     const remainingMatches = detail.matches.filter(
       (match) => match.sets.length === 0 && !isUnplayedThirdPlace(match),
     ).length
+    // Las rayitas cuentan lo mismo que `remainingMatches`: el tercer puesto sin
+    // jugar no es un partido que falte.
+    const countedMatches = detail.matches.filter(
+      (match) => match.sets.length > 0 || !isUnplayedThirdPlace(match),
+    ).length
+    if (status === 'OPEN') progress = { total: countedMatches, remaining: remainingMatches }
     // Para los dos avisos destructivos del pie: "Volver al armado" (spec: no
     // prometer que se conservan las parejas si ya hay algo cargado) y "Borrar
     // fecha", que nombra cuántos resultados se pierde. No sale de
@@ -705,24 +1117,7 @@ export default async function FechaDetailPage({ params }: PageProps) {
     // `remaining > 0` Y resultados a la vez, así que hace falta contar
     // directamente los partidos que ya tienen sets.
     const loadedResults = detail.matches.filter((match) => match.sets.length > 0).length
-    // "Reabrir fecha" aparece sólo donde `reopen_matchday` va a decir que sí, y
-    // eso son DOS de sus guardas, no una:
-    //   · no hay una fecha CLOSED posterior (0005_matchday_moves.sql:180-185)
-    //   · no hay otra fecha EN JUEGO (0005:174-179) — una fecha OPEN nunca se
-    //     borra sola, así que ahí el botón falla siempre, y "cerré la 2, abrí
-    //     la 3, vuelvo a mirar la 2" es el camino normal, no un borde.
-    // La tercera guarda —la fecha siguiente en DRAFT— se deja pasar a propósito:
-    // si está vacía, `reopen_matchday` la borra y sigue, que es exactamente el
-    // caso para el que se escribió; si tiene datos, su mensaje es el correcto.
-    //`matchdays` es de TODA la temporada
-    // (`seasonMatchdaysOf`), pero `reopen_matchday` (0018) filtra sus dos
-    // guardas por `discipline_id` — una fecha OPEN o CLOSED de OTRA
-    // disciplina no debe apagar el botón acá.
-    const ownMatchdays = matchdays.filter((candidate) => candidate.disciplineId === matchday.disciplineId)
-    const isLastClosed =
-      !ownMatchdays.some(
-        (candidate) => candidate.status === 'CLOSED' && candidate.number > matchday.number,
-      ) && !ownMatchdays.some((candidate) => candidate.status === 'OPEN' && candidate.id !== matchday.id)
+    // `isLastClosed` (cuándo se ofrece "Reabrir fecha") se calcula arriba, compartido con la fecha por ranking.
 
     const hasGuest = (side: Side) => members(side).some((entryId) => detail.guestIds.includes(entryId))
     const anyGuestInTable = status === 'CLOSED' && standings.some((row) => hasGuest(row.side))
@@ -815,158 +1210,152 @@ export default async function FechaDetailPage({ params }: PageProps) {
             .sort((a, b) => a.seedPosition - b.seedPosition)
             .map((entry) => ({ entryId: entry.id, name: entry.displayName }))
 
+    // La columna `Pts` de la tabla del día (el porqué, donde se usa abajo).
+    const ptsOf = (side: Side) =>
+      status === 'OPEN'
+        ? '—'
+        : String(
+            members(side)
+              .map((entryId) => pointsByEntry.get(entryId)?.points)
+              .find((points) => points !== undefined) ?? 0,
+          )
+
+    const nota = 'text-[15px] text-muted'
+    const sidesTitle = sideWord.charAt(0).toUpperCase() + sideWord.slice(1)
+
     body = (
-      <div className="flex flex-col gap-4">
-        <div className="flex flex-wrap gap-1.5">
-          {detail.sides.map((side) => {
-            const defending = isDefendingSide(side)
-            return (
-              <span
-                key={sideKey(side)}
-                className={`rounded-full px-3 py-1.5 text-[11.5px] font-[750] ${
-                  defending ? 'bg-ok-bg text-up' : 'bg-chip text-muted'
-                }`}
-              >
-                {sideName(side)}
-                {defending ? ' · Defensora' : ''}
-              </span>
-            )
-          })}
-        </div>
+      <div className="flex flex-col gap-7">
+        <section className="flex flex-col gap-2.5">
+          <h2 className="font-titulo text-[20px]">{sidesTitle}</h2>
+          <ul className="flex flex-wrap gap-2">
+            {detail.sides.map((side) => {
+              const defending = isDefendingSide(side)
+              return (
+                <li
+                  key={sideKey(side)}
+                  className={`rounded-pill px-3 py-1.5 text-[15px] font-semibold ${
+                    defending ? 'bg-sport-tint text-sport' : 'bg-chip text-text'
+                  }`}
+                >
+                  {sideName(side)}
+                  {defending && <span className="ml-2 font-bold">Defensora</span>}
+                </li>
+              )
+            })}
+          </ul>
+        </section>
 
         {/* GROUPS_KNOCKOUT — `Llave` reemplaza a `Rondas` siempre, OPEN o
             CLOSED: agrupa por fase/grupo, no por `round` (que vuelve a 1 en
-            cada grupo y en cada fase de la llave). Hasta acá (W70,
-            verify-report-pr21 #4004) una fecha CERRADA seguía mostrando
-            `Rondas`, que agrupa TODO por `round` — 4 partidos de grupo, las
-            semis, la final y el tercer puesto vacío bajo el mismo título
-            "Ronda 1", sin que la palabra "Semifinal" o "Final" aparezca una
-            sola vez, y con un contador "7/8 cargados" mintiendo sobre una
-            fecha que cerró bien (decisión #3979). No era cosmético: era el
-            registro histórico de la llave desapareciendo justo cuando la
-            fecha pasa a ser historia. `phase` sólo se le pasa mientras está
-            OPEN — una fecha CERRADA no tiene una "fase actual", ya jugó
-            todas. */}
+            cada grupo y en cada fase de la llave). Con `Rondas` una fecha
+            CERRADA perdía la palabra "Semifinal" o "Final" y el registro de
+            la llave desaparecía justo cuando la fecha pasa a ser historia
+            (W70). */}
         {isGroupsKnockout ? (
           <Llave
             seasonId={seasonId}
             matchdayId={matchday.id}
             matchdayNumber={matchday.number}
-            phase={status === 'OPEN' ? phase : null}
             matches={llaveMatches}
             canClosePhase={canClosePhase}
             carga={cargaContext}
           />
         ) : (
-          totalRounds > 0 && <Rondas rounds={rounds} totalRounds={totalRounds} carga={cargaContext} />
+          totalRounds > 0 && <Rondas rounds={rounds} carga={cargaContext} />
         )}
 
         {champion !== null ? (
           <div className="flex flex-col gap-2">
-            <div className="rounded-card bg-accent p-5 text-center text-accent-text">
-              <p className="text-[10.5px] font-extrabold uppercase tracking-[.14em] opacity-75">
-                Campeón del año
-              </p>
-              <p className="mt-1 text-[26px] font-extrabold tracking-[-.03em]">{champion.name}</p>
+            <div className="rounded-block bg-block p-5 text-on-block">
+              <p className="text-[15px] font-semibold text-on-block-soft">Campeón del año</p>
+              <p className="mt-1 font-titulo text-[34px] text-balance">{champion.name}</p>
             </div>
-            {champion.tiebreak !== null && (
-              <p className="text-[12.5px] font-[550] text-muted">{champion.tiebreak}</p>
-            )}
+            {champion.tiebreak !== null && <p className={nota}>{champion.tiebreak}</p>}
           </div>
         ) : (
-        <div className="flex flex-col gap-2">
-          <p className="text-[15px] font-extrabold tracking-[-.02em]">Tabla de la fecha</p>
-          {/* S82 (verify-report-pr21 #4004): sólo OPEN se parte por grupo —
-              `groupedStandings` (arriba) está VACÍO fuera de
-              `OPEN && GROUPS_KNOCKOUT`, así que ROUND_ROBIN y la fecha
-              CERRADA (decisión #3962, orden mixto que cruza los grupos a
-              propósito) siguen dibujando la MISMA tabla única de siempre, sin
-              tocar una línea de ese camino. */}
-          {groupedStandings.length > 0 ? (
-            <div className="flex flex-col gap-4">
-              {groupedStandings.map((rows, index) => (
-                <div key={`grupo-${index + 1}`} className="flex flex-col gap-1.5">
-                  <p className="text-[10.5px] font-extrabold uppercase tracking-[.14em] text-muted">
-                    Grupo {index + 1}
-                  </p>
-                  <TablaDelDia
-                    tituloLado={discipline.pairSize === 1 ? 'Jugador' : 'Pareja'}
-                    muestraEmpates={matchday.allowsDraw}
-                    filas={rows.map((row) => ({
-                      key: sideKey(row.side),
-                      nombre: sideName(row.side),
-                      // OPEN siempre: ni invitado congelado ni puntos
-                      // repartidos existen todavía. Mismos valores que la
-                      // rama sin partir ya usaba para OPEN, ver abajo.
-                      esInvitado: false,
-                      won: row.won,
-                      drawn: row.drawn,
-                      gamesDiff: row.gamesDiff,
-                      pts: '—',
-                    }))}
-                  />
-                </div>
-              ))}
+          <section className="flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-titulo text-[24px]">Tabla de la fecha</h2>
+              {status === 'CLOSED' && groupedStandings.length === 0 && (
+                <CompartirImagen
+                  archivo={`fecha-${matchday.number}`}
+                  titulo={`Fecha ${matchday.number}`}
+                  subtitulo={`${header.name}${matchday.playedOn !== null ? `, ${matchdayFull(matchday.playedOn)}` : ''}`}
+                  filas={tableRows.map((row, index) => ({
+                    nombre: `${index + 1}. ${sideName(row.side)}`,
+                    puntos: ptsOf(row.side),
+                  }))}
+                />
+              )}
             </div>
-          ) : (
-            <TablaDelDia
-              tituloLado={discipline.pairSize === 1 ? 'Jugador' : 'Pareja'}
-              muestraEmpates={matchday.allowsDraw}
-              filas={tableRows.map((row) => ({
-                key: sideKey(row.side),
-                nombre: sideName(row.side),
-                esInvitado: status === 'CLOSED' && hasGuest(row.side),
-                won: row.won,
-                drawn: row.drawn,
-                gamesDiff: row.gamesDiff,
-                // La columna son "los puntos que se llevó cada jugador"
-                // (`ui-screens.md` §9), y en la pareja del invitado los dos no se
-                // llevan lo mismo: el invitado 0 y su compañero lo que le tocó.
-                // El `??` resuelve eso solo, porque `computeAwards` no le escribe
-                // award al invitado. Antes esta fila mostraba `0` fijo, y con eso
-                // la pareja que ganaba la fecha 3-0 aparecía sin puntos abajo de
-                // otra con un partido ganado — contradiciendo la nota que está
-                // más abajo, "su compañero sí". Lo encontró la Task 14.
-                // El primer miembro del lado que tenga award manda: en la pareja
-                // del invitado los dos no cobran lo mismo (el invitado 0), y en un
-                // lado de uno hay un solo miembro y es el suyo. `members` recorre
-                // los que haya, así que la regla es la misma para las dos formas.
-                pts:
-                  status === 'OPEN'
-                    ? '—'
-                    : String(
-                        members(row.side)
-                          .map((entryId) => pointsByEntry.get(entryId)?.points)
-                          .find((points) => points !== undefined) ?? 0,
-                      ),
-              }))}
-            />
-          )}
+            {/* S82: sólo OPEN se parte por grupo — `groupedStandings` está
+                VACÍO fuera de `OPEN && GROUPS_KNOCKOUT`, así que ROUND_ROBIN y
+                la fecha CERRADA (decisión #3962, orden mixto que cruza los
+                grupos a propósito) dibujan la misma tabla única de siempre. */}
+            {groupedStandings.length > 0 ? (
+              <div className="flex flex-col gap-5">
+                {groupedStandings.map((rows, index) => (
+                  <div key={`grupo-${index + 1}`} className="flex flex-col gap-1.5">
+                    <h3 className="font-titulo text-[20px]">Grupo {index + 1}</h3>
+                    <TablaDelDia
+                      tituloLado={discipline.pairSize === 1 ? 'Jugador' : 'Pareja'}
+                      muestraEmpates={matchday.allowsDraw}
+                      partidas={config.matchFormat.resultado === true}
+                      filas={rows.map((row) => ({
+                        key: sideKey(row.side),
+                        nombre: sideName(row.side),
+                        // OPEN siempre: ni invitado congelado ni puntos
+                        // repartidos existen todavía.
+                        esInvitado: false,
+                        esVos: isMine(row.side),
+                        won: row.won,
+                        drawn: row.drawn,
+                        lost: row.played - row.won - row.drawn,
+                        gamesDiff: row.gamesDiff,
+                        pts: '—',
+                      }))}
+                    />
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <TablaDelDia
+                tituloLado={discipline.pairSize === 1 ? 'Jugador' : 'Pareja'}
+                muestraEmpates={matchday.allowsDraw}
+                partidas={config.matchFormat.resultado === true}
+                filas={tableRows.map((row) => ({
+                  key: sideKey(row.side),
+                  nombre: sideName(row.side),
+                  esInvitado: status === 'CLOSED' && hasGuest(row.side),
+                  esVos: isMine(row.side),
+                  won: row.won,
+                  drawn: row.drawn,
+                  lost: row.played - row.won - row.drawn,
+                  gamesDiff: row.gamesDiff,
+                  // Los puntos que se llevó cada jugador (`ui-screens.md` §9):
+                  // en la pareja del invitado el primer miembro con award
+                  // manda —el invitado no tiene—, y de a uno hay uno solo.
+                  pts: ptsOf(row.side),
+                }))}
+              />
+            )}
 
-          {groupMismatchNote !== null && (
-            <p className="rounded-field bg-warn-bg px-3 py-2 text-[12.5px] font-bold">{groupMismatchNote}</p>
-          )}
+            {groupMismatchNote !== null && (
+              <p className="rounded-btn bg-warn-bg px-3 py-2.5 text-[15px] font-semibold">{groupMismatchNote}</p>
+            )}
 
-          {status === 'OPEN' && (
-            <p className="text-[12.5px] font-[550] text-muted">
-              Se actualiza a medida que se cargan los resultados. Los puntos se reparten al cerrar la fecha.
-            </p>
-          )}
+            {status === 'OPEN' && <p className={nota}>Los puntos se reparten al cerrar la fecha.</p>}
 
-          {anyGuestInTable && (
-            <p className="text-[11.5px] font-[600] text-muted">
-              El invitado no suma para el campeonato; su compañero sí.
-            </p>
-          )}
+            {anyGuestInTable && <p className={nota}>El invitado no suma para el campeonato; su compañero sí.</p>}
 
-          {guestsForPromotion.length > 0 && (
-            <SumarInvitado seasonId={seasonId} guests={guestsForPromotion} seats={squadSeatsForPromotion} />
-          )}
+            {guestsForPromotion.length > 0 && (
+              <SumarInvitado seasonId={seasonId} guests={guestsForPromotion} seats={squadSeatsForPromotion} />
+            )}
 
-          {note !== null && <p className="text-[12.5px] font-[550] text-muted">{note}</p>}
-          {bracketNote !== null && <p className="text-[12.5px] font-[550] text-muted">{bracketNote}</p>}
-          {thirdNote !== null && <p className="text-[12.5px] font-[550] text-muted">{thirdNote}</p>}
-        </div>
+            {note !== null && <p className={nota}>{note}</p>}
+            {bracketNote !== null && <p className={nota}>{bracketNote}</p>}
+            {thirdNote !== null && <p className={nota}>{thirdNote}</p>}
+          </section>
         )}
 
         {header.isAdmin && (
@@ -981,6 +1370,7 @@ export default async function FechaDetailPage({ params }: PageProps) {
             }}
             status={status}
             remaining={remainingMatches}
+            total={countedMatches}
             canReopen={isLastClosed}
             loadedResults={loadedResults}
           />
@@ -990,30 +1380,56 @@ export default async function FechaDetailPage({ params }: PageProps) {
   }
 
   return (
-    <div className="flex flex-col gap-4 pt-3">
-      <header className="flex flex-col gap-[3px]">
-        <Link href={`/torneo/${seasonId}/${disciplina}/fechas`} className="-mt-2 mb-1 flex min-h-[44px] w-fit items-center text-[12.5px] font-bold text-accent-link">
-          ← Volver
-        </Link>
-        <p className="text-[10.5px] font-extrabold uppercase tracking-[.14em] text-muted">{kicker}</p>
-        <h1 className="text-[26px] font-extrabold tracking-[-.03em]">
-          {isMasters ? 'Masters' : `Fecha ${matchday.number}`}
-        </h1>
-        {notice !== null && <p className="text-[12.5px] font-bold text-muted">{notice}</p>}
-      </header>
-
-      {/* El día se elegía una sola vez, al abrir la fecha, y quedaba para
-          siempre. Un toque de más y el error no se podía deshacer. */}
-      {header.isAdmin && (
-        <DiaDeLaFecha
-          seasonId={seasonId}
-          matchdayId={matchday.id}
-          matchdayNumber={matchday.number}
-          playedOn={matchday.playedOn}
-        />
+    <div data-deporte={discipline.kind} className="relative flex flex-col">
+      <Hero
+        back={{ href: `/torneo/${seasonId}/${disciplina}/fechas`, label: 'Fechas' }}
+        kicker={kicker}
+        title={isMasters ? 'Masters' : `Fecha ${matchday.number}`}
+        titleVariant="number"
+        subtitle={notice ?? undefined}
+        sport={discipline.kind}
+      >
+        {progress !== null && progress.total > 0 && (
+          <div className="mt-4 flex flex-col gap-2">
+            <div className="flex">
+              <Rayitas
+                total={progress.total}
+                remaining={progress.remaining}
+                className="bg-on-block"
+                vacia="bg-on-block-soft/35"
+                alinear="start"
+              />
+            </div>
+            <p className="text-[15px]">
+              <b className="font-bold">{`${progress.total - progress.remaining} de ${progress.total}`}</b>
+              <span className="text-on-block-soft">{` ${progressLabel}`}</span>
+            </p>
+          </div>
+        )}
+      </Hero>
+      {/* Compartir, arriba a la derecha a la altura del `Volver`, como en la
+          Tabla (`HeroTabla`): el círculo es `chip` con tinta. Adentro del
+          bloque el ícono tomaba el blanco de alrededor y no se veía. */}
+      {compartir !== null && (
+        <div className="absolute top-[calc(2px+env(safe-area-inset-top))] right-4 flex gap-2 text-text [--color-focus:var(--color-on-block)]">
+          {compartir}
+        </div>
       )}
 
-      {body}
+      <div className="flex flex-col gap-6 px-4 pt-5 pb-8">
+        {/* El día se elegía una sola vez, al abrir la fecha, y quedaba para
+            siempre. Un toque de más y el error no se podía deshacer. */}
+        {header.isAdmin && (
+          <DiaDeLaFecha
+            seasonId={seasonId}
+            matchdayId={matchday.id}
+            matchdayNumber={matchday.number}
+            playedOn={matchday.playedOn}
+          />
+        )}
+
+        {body}
+      </div>
     </div>
   )
 }

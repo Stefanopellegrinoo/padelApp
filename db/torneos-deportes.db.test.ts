@@ -297,7 +297,7 @@ describe('un deporte fuera de los de torneo se rechaza antes de escribir', () =>
     return count ?? 0
   }
 
-  it.each([['TEJO'], ['FUTBOL']])('createSeason con %s tira EdgeError y no crea ninguna temporada', async (kind) => {
+  it.each([['TEJO']])('createSeason con %s tira EdgeError y no crea ninguna temporada', async (kind) => {
     const admin = await createTestUser()
     const config = defaultConfig(8)
 
@@ -631,6 +631,39 @@ describe('createSeason: parejas fijas, sorteo guardado como orden, "igual que" (
 
     const { data } = await adminClient().from('disciplines').select('formato_default').eq('season_id', seasonId).single()
     expect(data?.formato_default).toEqual({ kind: 'AUTO' })
+  })
+})
+
+/** Fútbol y básquet (odd/tasks/equipos.md): se crean desde su ficha, de a uno y por equipos. */
+describe('un torneo de fútbol o básquet', () => {
+  it.each([
+    ['FUTBOL', true],
+    ['BASQUET', false],
+  ] as const)('%s nace de su ficha con fechas por equipos, de a uno, sin Masters', async (kind, allowsDraw) => {
+    const admin = await createTestUser()
+    const seed = fichaSeed(kind, 10, 'INDIVIDUAL')
+
+    const { seasonId } = await createSeasonOf(admin.client, {
+      name: `Los martes ${kind}`,
+      squadNames: Array.from({ length: 10 }, (_, i) => `Jugador ${i + 1}`),
+      config: seed.config,
+      disciplines: [{ kind, ...seed, shuffle: true }],
+    })
+
+    const { data, error } = await adminClient()
+      .from('disciplines')
+      .select('kind, pair_size, fixed_teams, allows_draw, has_masters, formato_default')
+      .eq('season_id', seasonId)
+      .single()
+    expect(error).toBeNull()
+    expect(data).toEqual({
+      kind,
+      pair_size: 1,
+      fixed_teams: false,
+      allows_draw: allowsDraw,
+      has_masters: false,
+      formato_default: { kind: 'TEAMS' },
+    })
   })
 })
 

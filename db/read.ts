@@ -10,7 +10,8 @@
  * of its own: RLS is what keeps a stranger from reading a season that is not
  * theirs, and that only holds if the query actually runs as the caller.
  */
-import { seasonStatusOf, sideOfRow } from '@/core'
+import { notFound } from 'next/navigation'
+import { disciplineSlugs, seasonStatusOf, sideOfRow } from '@/core'
 import type {
   Award,
   DisciplineId,
@@ -25,6 +26,9 @@ import type {
   SetScore,
   Side,
   SideSize,
+  TeamResult,
+  Teams,
+  TeamScore,
 } from '@/core'
 import type { Client } from './client'
 import { EdgeError } from './errors'
@@ -101,8 +105,8 @@ export interface SeasonHeader {
    * escritor de producción; el `drop column` es del CONTRACT.
    */
   disciplines: DisciplineHeader[]
-  /** The share link's token. Every participant can already read this column; the wizard and the settings screen show it. */
-  inviteToken: string
+  /** El token del link para compartir, sólo para el admin (S8). `null` para quien no organiza. */
+  inviteToken: string | null
 }
 
 /**
@@ -225,6 +229,12 @@ export interface MatchdaySummary {
    * torneo. Se lee con `effectiveMatchFormat` (§7), nunca suelto.
    */
   matchFormat: MatchFormatOwn | null
+  /**
+   * `matchdays.signup_cap` (0128): con número, la fecha es "por link" y éste
+   * es el cupo; `null`, es "a mano". Opcional sólo para los fixtures que arman
+   * un `MatchdaySummary` a mano: las lecturas de acá siempre lo traen.
+   */
+  signupCap?: number | null
 }
 
 export interface MatchdayDetail {
@@ -239,7 +249,6 @@ interface SeasonRow {
   id: string
   name: string
   created_by: string
-  invite_token: string
   players_can_score: boolean
 }
 
@@ -282,7 +291,11 @@ interface MatchdayRow {
   allows_draw: boolean
   formato: unknown
   match_format: unknown
+  signup_cap: number | null
 }
+
+const MATCHDAY_SUMMARY_COLUMNS =
+  'id, number, kind, status, played_on, discipline_id, allows_draw, formato, match_format, signup_cap'
 
 /** `null` for an anonymous or logged-out caller — never throws, so a stranger's read still resolves to "nothing theirs" instead of blowing up. */
 async function currentUserId(supabase: Client): Promise<string | null> {
@@ -327,7 +340,9 @@ function toSeasonHeader(
     regularMatchdays: primary.config.regularMatchdays,
     isAdmin: row.created_by === userId,
     disciplines,
-    inviteToken: row.invite_token,
+    // S8: el token ya no viaja en el header —sólo el admin lo ve, por
+    // `seasonInviteToken`. Acá siempre null; la pantalla de ajustes lo pide aparte.
+    inviteToken: null,
     playersCanScore: row.players_can_score,
   }
 }
@@ -348,6 +363,7 @@ function toMatchdaySummary(row: MatchdayRow): MatchdaySummary {
     formato: row.formato as unknown as MatchdayFormatSetting,
     // Misma confianza honesta: `matchdays_match_format_shape` (0096/0098).
     matchFormat: row.match_format as MatchFormatOwn | null,
+    signupCap: row.signup_cap,
   }
 }
 
@@ -355,7 +371,7 @@ function toMatchdaySummary(row: MatchdayRow): MatchdaySummary {
 // #4026): `seasons.status` ya no tiene lector de producción. `SeasonHeader.
 // status` deriva de `disciplines.status` (REQ-D3-3, `seasonStatusOf`), con la
 // MISMA fila que `DISCIPLINE_HEADER_COLUMNS` ya trae — sin una consulta más.
-const SEASON_HEADER_COLUMNS = 'id, name, created_by, invite_token, players_can_score'
+const SEASON_HEADER_COLUMNS = 'id, name, created_by, players_can_score'
 const DISCIPLINE_HEADER_COLUMNS =
   'id, season_id, kind, config, weight, pair_size, has_masters, allows_draw, formato_default, status'
 
@@ -423,6 +439,17 @@ export async function mySeasons(supabase: Client): Promise<SeasonHeader[]> {
 }
 
 export async function seasonHeader(supabase: Client, seasonId: string): Promise<SeasonHeader> {
+  // Sólo la temporada que no está es un 404 (y no un 500): ver `seasonHeaderOrNull`.
+  return (await seasonHeaderOrNull(supabase, seasonId)) ?? notFound()
+}
+
+/**
+ * `seasonHeader` para quien puede NO tener lugar en la temporada (Reglas es
+ * pública y la ve también un logueado que no participa): `null` cuando no
+ * existe, RLS la oculta (`data === null`) o el id ni es un UUID (`22P02`).
+ * Un error de base de datos sí tira: ése es una falla, no un "no está".
+ */
+export async function seasonHeaderOrNull(supabase: Client, seasonId: string): Promise<SeasonHeader | null> {
   const [{ data, error }, { data: disciplineRows, error: disciplinesError }, userId] = await Promise.all([
     supabase.from('seasons').select(SEASON_HEADER_COLUMNS).eq('id', seasonId).maybeSingle(),
     supabase
@@ -433,8 +460,9 @@ export async function seasonHeader(supabase: Client, seasonId: string): Promise<
       .order('created_at', { ascending: true }),
     currentUserId(supabase),
   ])
+  if (error?.code === '22P02') return null
   if (error) throw new EdgeError(`No se pudo leer la temporada: ${error.message}`)
-  if (data === null) throw new EdgeError('La temporada no existe.')
+  if (data === null) return null
   if (disciplinesError) {
     throw new EdgeError(`No se pudieron leer las disciplinas: ${disciplinesError.message}`)
   }
@@ -458,21 +486,25 @@ export async function seasonHeader(supabase: Client, seasonId: string): Promise<
  * para este campo.
  */
 export async function seasonAdminName(supabase: Client, seasonId: string): Promise<string> {
-  const { data: season, error: seasonError } = await supabase
-    .from('seasons')
-    .select('invite_token')
-    .eq('id', seasonId)
-    .maybeSingle()
-  if (seasonError) throw new EdgeError(`No se pudo leer la temporada: ${seasonError.message}`)
-  if (season === null) throw new EdgeError('La temporada no existe.')
-
-  const { data: invite, error: inviteError } = await supabase
-    .rpc('season_invite', { p_token: season.invite_token })
-    .limit(1)
-  if (inviteError) throw new EdgeError(`No se pudo leer quién organiza: ${inviteError.message}`)
-  const adminName = invite?.[0]?.admin_name
+  // S8: ya no lee `invite_token` (revocado a `authenticated`). `season_public_rules`
+  // (0022) devuelve `admin_name`, es security definer y está abierta al público —
+  // el nombre del organizador es público de todos modos (lo muestra Reglas).
+  const { data, error } = await supabase.rpc('season_public_rules', { p_season: seasonId })
+  if (error) throw new EdgeError(`No se pudo leer quién organiza: ${error.message}`)
+  const adminName = data?.[0]?.admin_name
   if (adminName === undefined) throw new EdgeError('No se pudo leer quién organiza.')
   return adminName
+}
+
+/**
+ * El token del link de invitación, sólo para el admin (S8). `null` para quien
+ * no organiza —la función `season_invite_token` (0104) lo devuelve únicamente
+ * si `created_by = auth.uid()`.
+ */
+export async function seasonInviteToken(supabase: Client, seasonId: string): Promise<string | null> {
+  const { data, error } = await supabase.rpc('season_invite_token', { p_season: seasonId })
+  if (error) throw new EdgeError(`No se pudo leer el link: ${error.message}`)
+  return data ?? null
 }
 
 /**
@@ -627,6 +659,180 @@ export async function attendancesOf(
 }
 
 /**
+ * Los dos equipos de una fecha por equipos (odd/tasks/equipos.md), con sus
+ * invitados. Vacíos para una fecha de otro formato, una sin armar, o para
+ * quien no ve la temporada (RLS). Cada equipo, ordenado por `entry_id`: el
+ * orden para dibujar lo pone la pantalla.
+ */
+export async function matchdayTeamsOf(supabase: Client, matchdayId: string): Promise<Teams> {
+  const { data, error } = await supabase
+    .from('matchday_team_members')
+    .select('entry_id, team')
+    .eq('matchday_id', matchdayId)
+    .order('entry_id', { ascending: true })
+  if (error) throw new EdgeError(`No se pudieron leer los equipos: ${error.message}`)
+  const teams: Teams = { A: [], B: [] }
+  for (const row of data ?? []) teams[row.team === 'A' ? 'A' : 'B'].push(row.entry_id)
+  return teams
+}
+
+/** Los goles de los dos equipos de una fecha por equipos, o `null` si falta alguno. */
+export async function matchdayTeamScoreOf(supabase: Client, matchdayId: string): Promise<TeamScore | null> {
+  const { data, error } = await supabase
+    .from('matchday_team_scores')
+    .select('team, goals')
+    .eq('matchday_id', matchdayId)
+  if (error) throw new EdgeError(`No se pudo leer el resultado: ${error.message}`)
+  const goals = new Map((data ?? []).map((row) => [row.team, row.goals]))
+  const a = goals.get('A')
+  const b = goals.get('B')
+  return a === undefined || b === undefined ? null : { A: a, B: b }
+}
+
+/** Quién hizo goles (o puntos) en una fecha por equipos, invitados incluidos; quien no hizo no está. */
+export async function matchdayPlayerGoalsOf(supabase: Client, matchdayId: string): Promise<Map<EntryId, number>> {
+  const { data, error } = await supabase
+    .from('matchday_player_goals')
+    .select('entry_id, goals')
+    .eq('matchday_id', matchdayId)
+  if (error) throw new EdgeError(`No se pudieron leer los goles: ${error.message}`)
+  return new Map((data ?? []).map((row) => [row.entry_id, row.goals]))
+}
+
+/**
+ * Los goles por jugador de las fechas cerradas de una disciplina por equipos,
+ * por número de fecha (invitados incluidos). Una fecha sin goles anotados no
+ * está. Para los totales de la temporada, `goalTotals` (core/teams.ts).
+ */
+export async function closedPlayerGoalsOf(
+  supabase: Client,
+  disciplineId: DisciplineId,
+): Promise<Map<number, Map<EntryId, number>>> {
+  const { data: closed, error: closedError } = await supabase
+    .from('matchdays')
+    .select('id, number')
+    .eq('discipline_id', disciplineId)
+    .eq('status', 'CLOSED')
+    .eq('kind', 'REGULAR')
+  if (closedError) throw new EdgeError(`No se pudieron leer las fechas cerradas: ${closedError.message}`)
+  const numberOf = new Map((closed ?? []).map((row) => [row.id, row.number]))
+  const result = new Map<number, Map<EntryId, number>>()
+  if (numberOf.size === 0) return result
+
+  const { data, error } = await supabase
+    .from('matchday_player_goals')
+    .select('matchday_id, entry_id, goals')
+    .in('matchday_id', [...numberOf.keys()])
+  if (error) throw new EdgeError(`No se pudieron leer los goles: ${error.message}`)
+  for (const row of data ?? []) {
+    const number = numberOf.get(row.matchday_id)
+    if (number === undefined) continue
+    const bucket = result.get(number)
+    if (bucket === undefined) result.set(number, new Map([[row.entry_id, row.goals]]))
+    else bucket.set(row.entry_id, row.goals)
+  }
+  return result
+}
+
+/**
+ * Los totales de una fecha por ranking (bowling, S4), por asiento. Vacío para
+ * una fecha de partidos, o para quien no ve la temporada (RLS). Trae también
+ * los de alguien que estaba presente y después se bajó: la pantalla dibuja
+ * sólo a los presentes, y el cierre sólo los cuenta a ellos.
+ */
+export async function matchdayScoresOf(supabase: Client, matchdayId: string): Promise<Map<EntryId, number>> {
+  const { data, error } = await supabase
+    .from('matchday_scores')
+    .select('entry_id, score')
+    .eq('matchday_id', matchdayId)
+  if (error) throw new EdgeError(`No se pudieron leer los pinos: ${error.message}`)
+  return new Map((data ?? []).map((row) => [row.entry_id, row.score]))
+}
+
+/**
+ * Los totales que CONTARON en las fechas cerradas de una disciplina por
+ * ranking (bowling, S4), por número de fecha: los de quien estaba presente al
+ * cerrar. Los de alguien que cargó y después se bajó quedan afuera, igual que
+ * en el cierre. Vacío para una disciplina de partidos.
+ */
+export async function closedScoresOf(
+  supabase: Client,
+  disciplineId: DisciplineId,
+): Promise<Map<number, Map<EntryId, number>>> {
+  const { data: closed, error: closedError } = await supabase
+    .from('matchdays')
+    .select('id, number')
+    .eq('discipline_id', disciplineId)
+    .eq('status', 'CLOSED')
+    .eq('kind', 'REGULAR')
+  if (closedError) throw new EdgeError(`No se pudieron leer las fechas cerradas: ${closedError.message}`)
+  const numberOf = new Map((closed ?? []).map((row) => [row.id, row.number]))
+  const result = new Map<number, Map<EntryId, number>>()
+  if (numberOf.size === 0) return result
+
+  const ids = [...numberOf.keys()]
+  const [scoresResult, playingResult] = await Promise.all([
+    supabase.from('matchday_scores').select('matchday_id, entry_id, score').in('matchday_id', ids),
+    supabase.from('attendances').select('matchday_id, entry_id').in('matchday_id', ids).eq('status', 'PLAYING'),
+  ])
+  if (scoresResult.error) throw new EdgeError(`No se pudieron leer los pinos: ${scoresResult.error.message}`)
+  if (playingResult.error) throw new EdgeError(`No se pudo leer el presentismo: ${playingResult.error.message}`)
+  const playing = new Set((playingResult.data ?? []).map((row) => `${row.matchday_id}~${row.entry_id}`))
+
+  for (const row of scoresResult.data ?? []) {
+    const number = numberOf.get(row.matchday_id)
+    if (number === undefined || !playing.has(`${row.matchday_id}~${row.entry_id}`)) continue
+    const bucket = result.get(number)
+    if (bucket === undefined) result.set(number, new Map([[row.entry_id, row.score]]))
+    else bucket.set(row.entry_id, row.score)
+  }
+  return result
+}
+
+/**
+ * Los resultados de las fechas cerradas de una disciplina por equipos
+ * (odd/tasks/equipos.md), por número de fecha: quién jugó en cada equipo
+ * (invitados incluidos) y los goles. Vacío para una disciplina de partidos, o
+ * para quien no ve la temporada (RLS). Una fecha sin los dos goles no está.
+ */
+export async function closedTeamResultsOf(
+  supabase: Client,
+  disciplineId: DisciplineId,
+): Promise<Map<number, TeamResult>> {
+  const { data: closed, error: closedError } = await supabase
+    .from('matchdays')
+    .select('id, number')
+    .eq('discipline_id', disciplineId)
+    .eq('status', 'CLOSED')
+    .eq('kind', 'REGULAR')
+  if (closedError) throw new EdgeError(`No se pudieron leer las fechas cerradas: ${closedError.message}`)
+  const numberOf = new Map((closed ?? []).map((row) => [row.id, row.number]))
+  const result = new Map<number, TeamResult>()
+  if (numberOf.size === 0) return result
+
+  const ids = [...numberOf.keys()]
+  const [membersResult, scoresResult] = await Promise.all([
+    supabase.from('matchday_team_members').select('matchday_id, entry_id, team').in('matchday_id', ids).order('entry_id'),
+    supabase.from('matchday_team_scores').select('matchday_id, team, goals').in('matchday_id', ids),
+  ])
+  if (membersResult.error) throw new EdgeError(`No se pudieron leer los equipos: ${membersResult.error.message}`)
+  if (scoresResult.error) throw new EdgeError(`No se pudo leer el resultado: ${scoresResult.error.message}`)
+
+  const goals = new Map((scoresResult.data ?? []).map((row) => [`${row.matchday_id}~${row.team}`, row.goals]))
+  for (const [matchdayId, number] of numberOf) {
+    const A = goals.get(`${matchdayId}~A`)
+    const B = goals.get(`${matchdayId}~B`)
+    if (A === undefined || B === undefined) continue
+    const teams: Teams = { A: [], B: [] }
+    for (const row of membersResult.data ?? []) {
+      if (row.matchday_id === matchdayId) teams[row.team === 'A' ? 'A' : 'B'].push(row.entry_id)
+    }
+    result.set(number, { teams, score: { A, B } })
+  }
+  return result
+}
+
+/**
  * The pairs the admin settled by hand on one matchday, WITH their row id.
  *
  * `locksOf` in `db/matchday.ts` answers the same question for the draw and
@@ -667,16 +873,15 @@ export async function myEntryId(supabase: Client, seasonId: string): Promise<Ent
   return data?.id ?? null
 }
 
-/** Display names by player id. `players` exposes only (id, display_name, created_at) to authenticated — that is all this needs. */
+/** Display names by player id. S3 (security-hardening): va por `player_display_names` (security definer, 0103), no por `players` directo. */
 export async function playerNames(
   supabase: Client,
   playerIds: readonly string[],
 ): Promise<Map<string, string>> {
   if (playerIds.length === 0) return new Map()
-  const { data, error } = await supabase
-    .from('players')
-    .select('id, display_name')
-    .in('id', [...playerIds])
+  const { data, error } = await supabase.rpc('player_display_names', {
+    p_ids: [...playerIds],
+  })
   if (error) throw new EdgeError(`No se pudieron leer los nombres: ${error.message}`)
   return new Map((data ?? []).map((row) => [row.id, row.display_name]))
 }
@@ -757,7 +962,7 @@ export async function matchdaysOf(supabase: Client, seasonId: string): Promise<M
   if (disciplineId === null) return []
   const { data, error } = await supabase
     .from('matchdays')
-    .select('id, number, kind, status, played_on, discipline_id, allows_draw, formato, match_format')
+    .select(MATCHDAY_SUMMARY_COLUMNS)
     .eq('discipline_id', disciplineId)
     .order('number', { ascending: true })
   if (error) throw new EdgeError(`No se pudieron leer las fechas: ${error.message}`)
@@ -788,11 +993,28 @@ export async function matchdaysOf(supabase: Client, seasonId: string): Promise<M
 export async function seasonMatchdaysOf(supabase: Client, seasonId: string): Promise<MatchdaySummary[]> {
   const { data, error } = await supabase
     .from('matchdays')
-    .select('id, number, kind, status, played_on, discipline_id, allows_draw, formato, match_format')
+    .select(MATCHDAY_SUMMARY_COLUMNS)
     .eq('season_id', seasonId)
     .order('number', { ascending: true })
   if (error) throw new EdgeError(`No se pudieron leer las fechas: ${error.message}`)
   return (data ?? []).map(toMatchdaySummary)
+}
+
+/**
+ * La ruta de la fecha `matchdayId` (`/torneo/<id>/<disciplina>/fechas/<n>`), o
+ * `null` si no es una fecha de ESTA temporada. Es la única validación del
+ * `?fecha=` del link para anotarse (`/unirse/<token>`): llega de la URL, así
+ * que sólo sirve si aparece entre las fechas que la temporada ya leyó.
+ */
+export function matchdayPathOf(
+  header: Pick<SeasonHeader, 'id' | 'disciplines'> | null,
+  matchdays: readonly MatchdaySummary[],
+  matchdayId: string,
+): string | null {
+  const matchday = matchdays.find((candidate) => candidate.id === matchdayId)
+  if (header === null || matchday === undefined) return null
+  const slug = disciplineSlugs(header.disciplines).get(matchday.disciplineId)
+  return slug === undefined ? null : `/torneo/${header.id}/${slug}/fechas/${matchday.number}`
 }
 
 /**
@@ -944,16 +1166,22 @@ export async function seasonAwardsOf(
 
 /** Pairs, matches and full sets of one matchday. Empty pairs/matches — not an error — for a matchday still in DRAFT. */
 export async function matchdayDetail(supabase: Client, matchdayId: string): Promise<MatchdayDetail> {
-  const { data: matchdayRow, error: matchdayError } = await supabase
-    .from('matchdays')
-    .select('id, number, kind, status, played_on, discipline_id, allows_draw, formato, match_format')
-    .eq('id', matchdayId)
-    .maybeSingle()
+  // La fila de la fecha, los lados/partidos y los invitados son independientes:
+  // van en paralelo. El error "La fecha no existe" se resuelve igual, sólo que
+  // después de que las otras lecturas (vacías para una fecha inexistente) ya
+  // hayan vuelto.
+  const [matchdayResult, { sides, matches }, guestIds] = await Promise.all([
+    supabase
+      .from('matchdays')
+      .select(MATCHDAY_SUMMARY_COLUMNS)
+      .eq('id', matchdayId)
+      .maybeSingle(),
+    pairsAndMatchesOf(supabase, matchdayId),
+    guestIdsOf(supabase, matchdayId),
+  ])
+  const { data: matchdayRow, error: matchdayError } = matchdayResult
   if (matchdayError) throw new EdgeError(`No se pudo leer la fecha: ${matchdayError.message}`)
   if (matchdayRow === null) throw new EdgeError('La fecha no existe.')
-
-  const { sides, matches } = await pairsAndMatchesOf(supabase, matchdayId)
-  const guestIds = await guestIdsOf(supabase, matchdayId)
 
   return { matchday: toMatchdaySummary(matchdayRow), sides, matches, guestIds }
 }
@@ -981,11 +1209,12 @@ export async function closedHistoryAll(
     .order('number', { ascending: true })
   if (error) throw new EdgeError(`No se pudieron leer las fechas cerradas: ${error.message}`)
 
-  const history: PlayedMatchday[] = []
-  for (const row of data ?? []) {
-    const { sides, matches } = await pairsAndMatchesOf(supabase, row.id)
-    history.push({ number: row.number, sides, matches })
-  }
+  const history: PlayedMatchday[] = await Promise.all(
+    (data ?? []).map(async (row) => {
+      const { sides, matches } = await pairsAndMatchesOf(supabase, row.id)
+      return { number: row.number, sides, matches }
+    }),
+  )
   return history
 }
 
@@ -1048,11 +1277,28 @@ async function pairsAndMatchesOf(
   supabase: Client,
   matchdayId: string,
 ): Promise<{ sides: Side[]; matches: MatchWithId[] }> {
-  const { data: pairRows, error: pairsError } = await supabase
-    .from('pairs')
-    .select('id, entry_a, entry_b, pair_size')
-    .eq('matchday_id', matchdayId)
+  // Pares y partidos no se dependen: van en paralelo. Los sets sí dependen de
+  // los partidos (`matchIds`), así que se leen después.
+  const [{ data: pairRows, error: pairsError }, { data: matchRows, error: matchesError }] = await Promise.all([
+    supabase
+      .from('pairs')
+      .select('id, entry_a, entry_b, pair_size')
+      .eq('matchday_id', matchdayId),
+    supabase
+      .from('matches')
+      .select('id, round, pair_a, pair_b, fase, grupo')
+      .eq('matchday_id', matchdayId)
+      .order('round', { ascending: true })
+      // Desempate por `id` (N77): `round` solo NO alcanza — una fecha de 4 lados
+      // tiene DOS partidos por ronda, y sin un segundo criterio el orden entre
+      // ellos lo decide el plan de Postgres. Es la causa del flake intermitente
+      // de `db/redraft.db.test.ts`, que comparaba el array de partidos con
+      // `toEqual` antes y después de un redraft: las escrituras movían las filas
+      // en el heap y a veces volvían al revés, sin que nada estuviera roto.
+      .order('id', { ascending: true }),
+  ])
   if (pairsError) throw new EdgeError(`No se pudieron leer las parejas: ${pairsError.message}`)
+  if (matchesError) throw new EdgeError(`No se pudieron leer los partidos: ${matchesError.message}`)
 
   const sideById = new Map(
     (pairRows ?? []).map((row) => [
@@ -1060,20 +1306,6 @@ async function pairsAndMatchesOf(
       sideOfRow(row.pair_size as SideSize, row.entry_a, row.entry_b),
     ]),
   )
-
-  const { data: matchRows, error: matchesError } = await supabase
-    .from('matches')
-    .select('id, round, pair_a, pair_b, fase, grupo')
-    .eq('matchday_id', matchdayId)
-    .order('round', { ascending: true })
-    // Desempate por `id` (N77): `round` solo NO alcanza — una fecha de 4 lados
-    // tiene DOS partidos por ronda, y sin un segundo criterio el orden entre
-    // ellos lo decide el plan de Postgres. Es la causa del flake intermitente
-    // de `db/redraft.db.test.ts`, que comparaba el array de partidos con
-    // `toEqual` antes y después de un redraft: las escrituras movían las filas
-    // en el heap y a veces volvían al revés, sin que nada estuviera roto.
-    .order('id', { ascending: true })
-  if (matchesError) throw new EdgeError(`No se pudieron leer los partidos: ${matchesError.message}`)
 
   const matchIds = (matchRows ?? []).map((row) => row.id)
   const { data: setRows, error: setsError } =

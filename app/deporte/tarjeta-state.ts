@@ -1,4 +1,4 @@
-import { MODALITY_ORDER, SPORTS, isSportId, type FirstFecha, type Modality } from '@/core'
+import { MODALITY_ORDER, SPORTS, isSportId, isTeamsSport, type FirstFecha, type Modality } from '@/core'
 
 /** Cómo se arma la primera fecha; `igualQue` = kind del otro deporte (o `DisciplineId` en Ajustes). */
 export type PrimeraFecha = FirstFecha | { igualQue: string }
@@ -13,4 +13,11 @@ export function offeredModalities(kind: string): Modality[] {
   const ficha = isSportId(kind) ? SPORTS[kind].ficha : null
   const offered = new Set(ficha?.modalities.map((option) => option.id))
   return MODALITY_ORDER.filter((modality) => offered.has(modality))
+}
+
+/** La modalidad elegida en una línea, en palabras de todos los días (los botones dicen sólo el nombre). */
+export function modalityHint(modality: Modality, kind = ''): string {
+  if (isTeamsSport(kind)) return 'Cada fecha se arman dos equipos con los que vienen.'
+  if (modality === 'INDIVIDUAL') return 'Cada uno juega por su cuenta.'
+  return modality === 'FIJAS' ? 'Siempre con el mismo compañero.' : 'Cada fecha se cambia de compañero.'
 }

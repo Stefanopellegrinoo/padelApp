@@ -112,23 +112,11 @@ export async function promoteGuest(
  * Existe porque el que crea el torneo no pasa por Unirse: no tiene por qué
  * pegarse su propio link de invitación para jugar el torneo que armó.
  */
-export async function claimOwnSeat(
-  supabase: Client,
-  seasonId: string,
-  entryId: string,
-): Promise<void> {
-  const { data: season, error: seasonError } = await supabase
-    .from('seasons')
-    .select('invite_token')
-    .eq('id', seasonId)
-    .maybeSingle()
-  if (seasonError) throw new EdgeError(`No se pudo leer el torneo: ${seasonError.message}`)
-  if (season === null) throw new EdgeError('El torneo no existe.')
-
-  const { error } = await supabase.rpc('claim_seat', {
-    p_token: season.invite_token,
-    p_entry: entryId,
-  })
+export async function claimOwnSeat(supabase: Client, entryId: string): Promise<void> {
+  // S8: ya no lee `invite_token` (revocado, 0104) para reusar `claim_seat`.
+  // `claim_creator_seat` (0102/0106) es el mismo reclamo del admin sin token,
+  // con el mismo guard "ya tenés un lugar en este torneo".
+  const { error } = await supabase.rpc('claim_creator_seat', { p_entry: entryId })
   if (error !== null) throw new EdgeError(writeErrorMessage(error))
 }
 
@@ -173,14 +161,11 @@ export async function renameSeat(
  * real en las cuatro.
  */
 export async function unlinkSeat(supabase: Client, entryId: string): Promise<void> {
-  const { error, count } = await supabase
-    .from('entries')
-    .update({ player_id: null }, { count: 'exact' })
-    .eq('id', entryId)
-  if (error !== null) throw new EdgeError(`No se pudo desvincular el asiento: ${error.message}`)
-  if (count === 0) {
-    throw new EdgeError('No se pudo desvincular el asiento: sólo puede hacerlo quien organiza.')
-  }
+  // S1 (security-hardening): `authenticated` ya no escribe `player_id` directo —
+  // el soltado va por `unlink_seat` (security definer, 0101), que además valida
+  // que sea el admin y un asiento SQUAD.
+  const { error } = await supabase.rpc('unlink_seat', { p_entry: entryId })
+  if (error !== null) throw new EdgeError(error.message)
 }
 
 /**
@@ -233,6 +218,19 @@ export async function unlinkSeat(supabase: Client, entryId: string): Promise<voi
  * que a quien no organiza se le decía que sacó al jugador mientras el plantel
  * seguía intacto. Ahora rebota.
  */
+/** Si el asiento está en un equipo de alguna fecha por equipos todavía en armado. Ante la duda, `false`: queda el mensaje de siempre. */
+async function inDraftTeam(supabase: Client, entryId: string): Promise<boolean> {
+  const { data: rows } = await supabase.from('matchday_team_members').select('matchday_id').eq('entry_id', entryId)
+  const ids = (rows ?? []).map((row) => row.matchday_id)
+  if (ids.length === 0) return false
+  const { count } = await supabase
+    .from('matchdays')
+    .select('id', { count: 'exact', head: true })
+    .in('id', ids)
+    .eq('status', 'DRAFT')
+  return (count ?? 0) > 0
+}
+
 export async function removeSeat(supabase: Client, entryId: string): Promise<void> {
   const { error } = await supabase.rpc('remove_squad_seat', { p_entry: entryId })
   if (error === null) return
@@ -240,6 +238,14 @@ export async function removeSeat(supabase: Client, entryId: string): Promise<voi
   // La FK se chequea al final de la sentencia y sale de la función con su
   // SQLSTATE intacto, así que este traductor sigue sirviendo tal cual.
   if (error.code === '23503') {
+    // Una fecha por equipos en armado también cuelga del asiento
+    // (`matchday_team_members`, 0133), y ahí el jugador todavía no jugó nada:
+    // la salida es sacarlo de los equipos, no resignarse a dejarlo.
+    if (await inDraftTeam(supabase, entryId)) {
+      throw new EdgeError(
+        'Este jugador está en un equipo de una fecha en armado: marcalo como que no viene y volvé a armar los equipos antes de sacarlo.',
+      )
+    }
     throw new EdgeError(
       'Este jugador ya jugó alguna fecha, así que no se puede sacar: sus resultados quedarían colgados. Podés desvincular el reclamo y cambiarle el nombre.',
     )

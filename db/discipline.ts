@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import { isTournamentSport, shuffled, sportFormatError } from '@/core'
+import { MAX_RULES_TEXT_LENGTH } from '@/core/input-limits'
 import type { DisciplineId, MatchdayFormatSetting, SeasonConfig, SideSize, TournamentSport } from '@/core'
 import type { Client } from './client'
 import type { Json } from './database.types'
@@ -236,6 +237,19 @@ export async function updateDisciplineFormatoDefault(
   disciplineId: DisciplineId,
   formato: MatchdayFormatSetting,
 ): Promise<void> {
+  // Por ranking (bowling, S4) es lo que la disciplina ES, no una preferencia de
+  // armado: ni bowling pasa a partidos ni un deporte de partidos a pinos. La
+  // base sólo exige que el ranking sea de a uno (`disciplines_ranking_individual`, 0109).
+  const { formatoDefault: current } = await disciplineConfig(supabase, disciplineId)
+  if ((current.kind === 'RANKING') !== (formato.kind === 'RANKING')) {
+    throw new EdgeError('El ranking por pinos es el formato de bowling: no se cambia.')
+  }
+  // Por equipos (fútbol, básquet), lo mismo. `kind` crudo: `TEAMS` todavía no
+  // está en `MatchdayFormatSetting` (odd/tasks/equipos.md, T2).
+  const isTeams = (setting: MatchdayFormatSetting) => (setting.kind as string) === 'TEAMS'
+  if (isTeams(current) !== isTeams(formato)) {
+    throw new EdgeError('Jugar por equipos es el formato de fútbol y básquet: no se cambia.')
+  }
   const { error, count } = await supabase
     .from('disciplines')
     .update({ formato_default: formato as unknown as Json }, { count: 'exact' })
@@ -331,6 +345,9 @@ export async function updateDisciplineRules(
   disciplineId: DisciplineId,
   text: string,
 ): Promise<void> {
+  if (text.length > MAX_RULES_TEXT_LENGTH) {
+    throw new EdgeError(`Las reglas no pueden pasar de ${MAX_RULES_TEXT_LENGTH} caracteres.`)
+  }
   const { error, count } = await supabase
     .from('disciplines')
     .update({ rules_text: text }, { count: 'exact' })

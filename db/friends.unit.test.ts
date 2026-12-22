@@ -119,7 +119,14 @@ function fakeClient(options: {
     if (table === 'players') return builderFor(options.players, table)
     throw new Error(`fakeClient: tabla no soportada en este test: ${table}`)
   }
-  const rpc = () => Promise.resolve({ data: options.me, error: null })
+  // S3: `playerNames` ahora va por `player_display_names` (RPC), no por
+  // `.from('players')`. El fake responde esa RPC con la tabla `players`.
+  const rpc = (name: string) => {
+    if (name === 'player_display_names') {
+      return Promise.resolve({ data: options.players?.rows ?? [], error: null })
+    }
+    return Promise.resolve({ data: options.me, error: null })
+  }
 
   return { from, rpc } as unknown as Client
 }
@@ -423,9 +430,17 @@ describe('historyWith — tripwire de truncamiento de PostgREST', () => {
     await expect(historyWith(client, AMIGO)).rejects.toThrow(/completo de jugadores casuales/)
   })
 
-  it('nombres: falla ruidoso si el select de players viene truncado', async () => {
-    const client = fakeClient({ ...casualCompleto(), players: { rows: [], count: 2 } })
-    await expect(historyWith(client, AMIGO)).rejects.toThrow(/completo de nombres/)
+  it('nombres: un id sin nombre falla ruidoso (requireName, ya no hay select de players truncable)', async () => {
+    // S3: los nombres ya no salen de un select de `players` truncable, sino de
+    // `player_display_names` (RPC acotada por los ids pedidos). El tripwire de
+    // truncado no aplica; lo que sigue fallando ruidoso es el nombre FALTANTE,
+    // vía `requireName`.
+    const completo = casualCompleto()
+    const client = fakeClient({
+      ...completo,
+      players: { rows: [{ id: ME, display_name: 'Yo' }], count: 1 },
+    })
+    await expect(historyWith(client, AMIGO)).rejects.toThrow(/No se pudo leer el nombre de/)
   })
 
   it('sets casuales: falla ruidoso si el select de casual_match_sets viene truncado', async () => {
@@ -711,6 +726,26 @@ describe('parseCasualResult', () => {
     expect(parseCasualResult(padel({ setsToWin: '2', gamesPerSet: '6', sets })).outcome).toBe('won')
   })
 
+  /**
+   * Pádel se carga con el set real (odd/tasks/mas-deportes.md, S6): 7-5 y 7-6
+   * valen; un 8-6 no. Un partido viejo con un 6-5 de la regla de antes se puede
+   * volver a guardar (el test de arriba).
+   */
+  it('padel con el set real: 7-5 y 7-6 valen, 8-6 no', () => {
+    const ok = '[{"mine":7,"theirs":5},{"mine":6,"theirs":7},{"mine":7,"theirs":6}]'
+    expect(parseCasualResult(padel({ setsToWin: '2', gamesPerSet: '6', sets: ok })).outcome).toBe('won')
+    expect(() =>
+      parseCasualResult(padel({ setsToWin: '2', gamesPerSet: '6', sets: '[{"mine":8,"theirs":6},{"mine":6,"theirs":2}]' })),
+    ).toThrow(EdgeError)
+  })
+
+  // Lo que manda el formulario al volver a guardar un 4-3 viejo (`formatForSport`: a 3 games) y lo
+  // que mandaba antes (a 4 games, regla de antes): las dos cosas valen.
+  it('padel: un 4-3 viejo se vuelve a guardar, a 3 o a 4 games', () => {
+    expect(parseCasualResult(padel({ gamesPerSet: '3', sets: '[{"mine":4,"theirs":3}]' })).outcome).toBe('won')
+    expect(parseCasualResult(padel({ gamesPerSet: '4', sets: '[{"mine":4,"theirs":3}]' })).outcome).toBe('won')
+  })
+
   it('padel: deriva lost cuando el rival gana el set', () => {
     expect(parseCasualResult(padel({ sets: '[{"mine":1,"theirs":4}]' })).outcome).toBe('lost')
   })
@@ -825,5 +860,61 @@ describe('parseCasualResult', () => {
 
   it('fecha inexistente', () => {
     expect(() => parseCasualResult(fifa({ playedOn: '2026-02-31', outcome: 'won' }))).toThrow(EdgeError)
+  })
+
+  // Ajedrez (odd/tasks/mas-deportes.md, S3): gana, pierde o tablas, y nada más. Las tablas se
+  // guardan como cualquier empate casual: `winner_side` null (`saveArgs`).
+  describe('ajedrez', () => {
+    const ajedrez = (over: Partial<CasualResultInput>) => ({ ...base, sport: 'AJEDREZ', ...over })
+    const sinNumeros = { scoreMine: null, scoreTheirs: null, teamMine: null, teamTheirs: null, format: null, sets: null }
+
+    it('ganaste, perdiste o tablas, sin marcador ni sets', () => {
+      expect(parseCasualResult(ajedrez({ outcome: 'won' }))).toEqual({ sport: 'AJEDREZ', playedOn: '2026-05-01', outcome: 'won', ...sinNumeros })
+      expect(parseCasualResult(ajedrez({ outcome: 'lost' }))).toMatchObject({ outcome: 'lost', ...sinNumeros })
+      expect(parseCasualResult(ajedrez({ outcome: 'drew' }))).toMatchObject({ outcome: 'drew', ...sinNumeros })
+    })
+
+    it('sin resultado pide quién ganó o si fueron tablas', () => {
+      expect(() => parseCasualResult(ajedrez({}))).toThrow('Decinos quién ganó, o si fueron tablas.')
+      expect(() => parseCasualResult(ajedrez({ outcome: 'empate' }))).toThrow('Decinos quién ganó, o si fueron tablas.')
+    })
+
+    it('no lleva marcador, sets ni equipos', () => {
+      const error = 'El ajedrez se carga con gana, pierde o tablas: sin marcador.'
+      expect(() => parseCasualResult(ajedrez({ outcome: 'won', scoreMine: '1', scoreTheirs: '0' }))).toThrow(error)
+      expect(() => parseCasualResult(ajedrez({ outcome: 'won', sets: '[{"mine":1,"theirs":0}]' }))).toThrow(error)
+      expect(() => parseCasualResult(ajedrez({ outcome: 'won', teamMine: 'Blancas' }))).toThrow('Los equipos son sólo para FIFA.')
+    })
+  })
+})
+
+// El link de amistad (odd/tasks/amigos-faciles.md, S5): los mensajes de la base para una persona
+// (`raise exception`, P0001) llegan tal cual; cualquier otro error lleva qué se estaba haciendo.
+describe('el link de amistad: errores y forma de la respuesta', async () => {
+  const { acceptFriendInvite, friendInvitePreview, rotateFriendInvite } = await import('./friends')
+  const cliente = (respuesta: { data: unknown; error: { code?: string; message: string } | null }) =>
+    ({ rpc: async () => respuesta }) as unknown as Client
+
+  it('un rechazo de la base para la persona llega con su mensaje exacto', async () => {
+    const supabase = cliente({ data: null, error: { code: 'P0001', message: 'Este link ya no anda, pedile uno nuevo' } })
+    await expect(acceptFriendInvite(supabase, 'x')).rejects.toThrow(new EdgeError('Este link ya no anda, pedile uno nuevo'))
+  })
+
+  it('cualquier otro error dice qué se estaba haciendo', async () => {
+    const supabase = cliente({ data: null, error: { code: '42501', message: 'permission denied' } })
+    await expect(rotateFriendInvite(supabase)).rejects.toThrow(new EdgeError('No se pudo cambiar el link: permission denied'))
+  })
+
+  it('la vista previa: nada es `null`, y una relación desconocida no pasa como válida', async () => {
+    expect(await friendInvitePreview(cliente({ data: [], error: null }), 'x')).toBeNull()
+    const fila = { inviter_id: 'p-martin', display_name: 'Martín Pérez', relation: 'pending' }
+    expect(await friendInvitePreview(cliente({ data: [fila], error: null }), 'x')).toEqual({
+      inviterId: 'p-martin',
+      displayName: 'Martín Pérez',
+      relation: 'pending',
+    })
+    await expect(friendInvitePreview(cliente({ data: [{ ...fila, relation: 'jefe' }], error: null }), 'x')).rejects.toThrow(
+      EdgeError,
+    )
   })
 })

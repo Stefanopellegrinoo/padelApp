@@ -32,6 +32,9 @@ const TABLES = [
   'casual_matches',
   'casual_match_players',
   'casual_match_sets',
+  // El link de amistad (0112, amigos-faciles T4): anon afuera, y un extraño
+  // no lee el link de nadie.
+  'friend_invites',
 ] as const
 
 // `match_participants` (0071) va en un array aparte, no adentro de `TABLES`:
@@ -148,7 +151,8 @@ describe('RLS — lectura', () => {
     const stranger = await createTestUser()
     const { seasonId } = await createSeason({ admin })
 
-    const { data, error } = await stranger.client.from('seasons').select('*').eq('id', seasonId)
+    // S8: `seasons` ya no se lee con `*` (invite_token está revocado por columna).
+    const { data, error } = await stranger.client.from('seasons').select('id, name').eq('id', seasonId)
 
     // Bloqueado por RLS: lista vacía, no un error.
     expect(error).toBeNull()
@@ -175,7 +179,7 @@ describe('RLS — lectura', () => {
     const member = await createTestUser()
     const { seasonId } = await createSeason({ admin, squad: [member.playerId] })
 
-    const season = await member.client.from('seasons').select('*').eq('id', seasonId)
+    const season = await member.client.from('seasons').select('id, name').eq('id', seasonId)
     const entries = await member.client.from('entries').select('*').eq('season_id', seasonId)
 
     expect(season.error).toBeNull()
@@ -184,7 +188,7 @@ describe('RLS — lectura', () => {
     expect(entries.data).toHaveLength(1)
   })
 
-  it('nadie puede listar el invite_token de un torneo ajeno', async () => {
+  it('nadie puede leer el invite_token por PostgREST directo (S8: columna revocada)', async () => {
     const adminA = await createTestUser()
     const memberA = await createTestUser()
     await createSeason({ admin: adminA, squad: [memberA.playerId] })
@@ -197,8 +201,9 @@ describe('RLS — lectura', () => {
       .select('invite_token')
       .eq('id', seasonBId)
 
-    expect(error).toBeNull()
-    expect(data).toEqual([])
+    // La columna está revocada a `authenticated`: permiso denegado, no lista vacía.
+    expect(data).toBeNull()
+    expect(error?.code).toBe('42501')
   })
 
   it('nadie puede leer el user_id de otro jugador', async () => {
@@ -269,16 +274,18 @@ describe('RLS — lectura', () => {
       },
     )
 
-    // `players` queda afuera a propósito: `players_read` es `using (true)`
-    // (Task 7), así que cualquier autenticado ve el plantel global sin ser
-    // parte de esta temporada. No es RLS deshabilitado, es el diseño — ya lo
-    // cubre el test de escritura de abajo, donde un insert ajeno SÍ debe
-    // fallar.
-    for (const table of TABLES.filter((t) => t !== 'players')) {
+    // `players` y `seasons` quedan afuera a propósito: sus SELECT de columna
+    // están revocados (players entero en S3, `invite_token` en S8), así que
+    // `select('*')` da permiso denegado en vez de lista vacía. Se leen con
+    // columnas explícitas abajo.
+    for (const table of TABLES.filter((t) => t !== 'players' && t !== 'seasons')) {
       const { data, error } = await stranger.client.from(table).select('*').limit(1)
       expect(error, `tabla ${table}`).toBeNull()
       expect(data, `tabla ${table}`).toEqual([])
     }
+    const seasonsRead = await stranger.client.from('seasons').select('id, name').limit(1)
+    expect(seasonsRead.error, 'tabla seasons').toBeNull()
+    expect(seasonsRead.data, 'tabla seasons').toEqual([])
   })
 })
 
@@ -292,7 +299,7 @@ describe('RLS — escritura', () => {
       .from('seasons')
       .update({ name: 'Nombre robado' })
       .eq('id', seasonId)
-      .select()
+      .select('id')
 
     // Bloqueado por RLS en UPDATE: cero filas afectadas, no un error.
     expect(error).toBeNull()
@@ -327,7 +334,7 @@ describe('RLS — escritura', () => {
       .from('seasons')
       .update({ name: 'Nombre actualizado por el admin' })
       .eq('id', seasonId)
-      .select()
+      .select('id')
     expect(rename.error).toBeNull()
     expect(rename.data).toHaveLength(1)
 
@@ -524,7 +531,7 @@ describe('RLS — escritura', () => {
     // seasons_delete es la política más peligrosa de ensanchar: `using (true)`
     // dejaría a cualquier autenticado borrar el torneo entero en cascada.
     // Bloqueado por RLS en DELETE: cero filas afectadas, no un error.
-    const seasonDelete = await member.client.from('seasons').delete().eq('id', seasonId).select()
+    const seasonDelete = await member.client.from('seasons').delete().eq('id', seasonId).select('id')
     expect(seasonDelete.error, 'tabla seasons (delete)').toBeNull()
     expect(seasonDelete.data, 'tabla seasons (delete)').toEqual([])
   })
@@ -670,6 +677,106 @@ describe('RLS — funciones', () => {
       expect(error?.code).toBe('42501')
     }
   })
+
+  it('anon no puede ejecutar players_with_account', async () => {
+    const { error } = await anonClient().rpc('players_with_account', { p_ids: ['00000000-0000-0000-0000-000000000000'] })
+    expect(error?.code).toBe('42501')
+  })
+
+  // El @usuario (0120-0122, amigos-faciles T7): elegirlo y leer el tuyo piden
+  // sesión. `username_available` es la única abierta a anon, porque el registro
+  // es anónimo, y sólo contesta sí o no por un @usuario exacto.
+  it('anon no puede elegir ni leer un @usuario; sólo preguntar si uno está libre', async () => {
+    const anon = anonClient()
+    const elegir = await anon.rpc('choose_my_username', { p_username: 'anon.colado' })
+    const mio = await anon.rpc('my_username')
+    expect(elegir.error?.code).toBe('42501')
+    expect(mio.error?.code).toBe('42501')
+
+    const libre = await anon.rpc('username_available', { p_username: 'anon.colado' })
+    expect(libre.error).toBeNull()
+    expect(typeof libre.data).toBe('boolean')
+  })
+
+  // El buscador y "Que me encuentren por mi usuario" (0124-0126, amigos-faciles
+  // T8) piden sesión: sin ella no se busca ni se lee o cambia nada.
+  it('anon no puede buscar por @usuario ni leer o cambiar si lo encuentran', async () => {
+    const anon = anonClient()
+    const results = await Promise.all([
+      anon.rpc('search_players_by_username', { p_query: 'nicolas' }),
+      anon.rpc('set_my_discoverable', { p_discoverable: false }),
+      anon.rpc('my_discoverable'),
+    ])
+    for (const { data, error } of results) {
+      expect(error?.code).toBe('42501')
+      expect(data).toBeNull()
+    }
+  })
+
+  // El perfil (0127, amigos-faciles T9) pide sesión: sin ella no se ve el de nadie.
+  it('anon no puede leer el perfil de un jugador', async () => {
+    const otro = await createTestUser()
+    const { data, error } = await anonClient().rpc('player_profile', { p_player: otro.playerId })
+    expect(error?.code).toBe('42501')
+    expect(data).toBeNull()
+  })
+
+  it('nadie con sesión escribe players directo', async () => {
+    const yo = await createTestUser()
+    const update = await yo.client.from('players').update({ display_name: 'Otro nombre' }).eq('id', yo.playerId)
+    const insert = await yo.client.from('players').insert({ display_name: 'Colado' })
+    const borrar = await yo.client.from('players').delete().eq('id', yo.playerId)
+    for (const { error } of [update, insert, borrar]) expect(error?.code).toBe('42501')
+
+    const { data } = await adminClient().from('players').select('display_name').eq('id', yo.playerId).single()
+    expect(data?.display_name).not.toBe('Otro nombre')
+  })
+})
+
+/*
+ * `players_with_account` (0117, amigos-faciles L13): quién sigue teniendo
+ * cuenta, sin abrir `players.user_id`. Responde sólo por gente con la que el
+ * que llama ya tiene contexto (el de `player_display_names`, 0103): de un
+ * extraño no dice nada, tenga cuenta o no.
+ */
+describe('players_with_account', () => {
+  it('de mis torneos, sólo los ids con cuenta; nunca el user_id', async () => {
+    const yo = await createTestUser()
+    const otro = await createTestUser()
+    const seFue = await createTestUser()
+    await createSeason({ admin: yo, squad: [yo.playerId, otro.playerId, seFue.playerId] })
+    const { error: deleteError } = await seFue.client.rpc('delete_my_account')
+    if (deleteError) throw new Error(deleteError.message)
+
+    const { data, error } = await yo.client.rpc('players_with_account', {
+      p_ids: [yo.playerId, otro.playerId, seFue.playerId],
+    })
+
+    expect(error).toBeNull()
+    expect(data?.map((fila) => fila.id).sort()).toEqual([yo.playerId, otro.playerId].sort())
+    expect(data?.every((fila) => Object.keys(fila).join() === 'id')).toBe(true)
+  })
+
+  it('de un extraño sin contexto no dice nada, tenga cuenta o no', async () => {
+    const yo = await createTestUser()
+    const conCuenta = await createTestUser()
+    const seFue = await createTestUser()
+    const { error: deleteError } = await seFue.client.rpc('delete_my_account')
+    if (deleteError) throw new Error(deleteError.message)
+    const { data: tipeado, error: insertError } = await adminClient()
+      .from('players')
+      .insert({ display_name: `Tipeado ${Date.now()}` })
+      .select('id')
+      .single()
+    if (insertError) throw new Error(insertError.message)
+
+    const { data, error } = await yo.client.rpc('players_with_account', {
+      p_ids: [conCuenta.playerId, seFue.playerId, tipeado.id],
+    })
+
+    expect(error).toBeNull()
+    expect(data).toEqual([])
+  })
 })
 
 /*
@@ -804,7 +911,7 @@ describe('RLS — los jugadores cargan los resultados', () => {
       .from('seasons')
       .update({ players_can_score: true })
       .eq('id', seasonId)
-      .select()
+      .select('id')
 
     // Bloqueado por `seasons_update` (created_by): cero filas, no un error.
     expect(error).toBeNull()

@@ -1,5 +1,8 @@
 import type { MatchFormat, SetScore } from '@/core'
 import { matchError } from '@/db/validate'
+// Ciclo con `cargar-state` (que importa `isComplete` de acá): sólo se usa al
+// llamar, nunca al cargar el módulo, así que el orden de evaluación no importa.
+import { deuceOptions, deuceWinnerGames } from '@/app/amigos/[playerId]/cargar-state'
 
 /**
  * Cuántos dígitos entran en un lado del marcador abierto.
@@ -68,10 +71,8 @@ export function goalsRejected(text: string): boolean {
  */
 export function goalsError(goalsA: string, goalsB: string): string | null {
   if (!goalsRejected(goalsA) && !goalsRejected(goalsB)) return null
-  return (
-    `Va un número entero por lado, de hasta ${MAX_GOAL_DIGITS} dígitos. ` +
-    `Un 3-1 se carga como 3 en un lado y 1 en el otro.`
-  )
+  // Una oración (S8d): el tope de dígitos ya lo pone el `maxLength` del campo.
+  return 'Un número por lado: un 3-1 se carga 3 y 1.'
 }
 
 /**
@@ -144,10 +145,12 @@ export function chooseLoserGames(
  *
  * Con tie-break el set corta en `gamesPerSet` exacto, así que el perdedor puede
  * tener de 0 a `gamesPerSet - 1`. Sin tie-break hay que ganar por dos, y ese
- * último valor —el 4-3 de un set a 4— no cierra nada.
+ * último valor —el 4-3 de un set a 4— no cierra nada. Con el set real
+ * (`ventaja`) tampoco: el 6-5 sigue, y el 7-5 y el 7-6 son botones de ventaja
+ * (`deuceOptions`).
  */
 export function loserGamesOptions(format: MatchFormat): number[] {
-  const top = format.tieBreak ? format.gamesPerSet - 1 : format.gamesPerSet - 2
+  const top = format.tieBreak && format.ventaja !== true ? format.gamesPerSet - 1 : format.gamesPerSet - 2
   return Array.from({ length: Math.max(0, top + 1) }, (_, index) => index)
 }
 
@@ -171,4 +174,122 @@ export function loserGamesOptions(format: MatchFormat): number[] {
  */
 export function isComplete(state: LoadState, format: MatchFormat): boolean {
   return matchError(state.sets, format, false) === null
+}
+
+/**
+ * El guardado rebotó: se vuelve al toque de antes del último, con lo cargado
+ * en la mano. El último set sale (es el que no se pudo guardar) y su ganador
+ * queda elegido, así que volver a tocar el mismo número es reintentar.
+ *
+ * Antes la hoja se tiraba entera: el estado completo no pedía nada más, y la
+ * salida fácil fue empezar de cero. Eso hacía cargar el partido de nuevo por
+ * un error de red.
+ */
+export function retomarUltimoSet(state: LoadState): LoadState {
+  const last = state.sets.at(-1)
+  if (last === undefined) return state
+  return { sets: state.sets.slice(0, -1), pendingWinner: last.gamesA > last.gamesB ? 'A' : 'B' }
+}
+
+/**
+ * Qué toque produjo un set ya cargado: quién ganó y qué botón del perdedor
+ * (un número, o uno de ventaja). Es lo que prende la hoja al corregir. `null`
+ * si ningún botón de este formato da ese set —un empate, o un set cargado con
+ * otro formato—: ahí la hoja pregunta como si fuera nuevo.
+ */
+export function toqueDelSet(
+  set: SetScore,
+  format: MatchFormat,
+): { winner: 'A' | 'B'; loser: number; deuce: boolean } | null {
+  if (set.gamesA === set.gamesB) return null
+  const winner = set.gamesA > set.gamesB ? 'A' : 'B'
+  const won = Math.max(set.gamesA, set.gamesB)
+  const loser = Math.min(set.gamesA, set.gamesB)
+  if (won === format.gamesPerSet && loserGamesOptions(format).includes(loser)) return { winner, loser, deuce: false }
+  if (won === deuceWinnerGames(format, loser) && deuceOptions(format).includes(loser)) return { winner, loser, deuce: true }
+  return null
+}
+
+/**
+ * El partido al que lleva "Siguiente" después de guardar: el primero sin
+ * cargar DESPUÉS del guardado, en el orden de la pantalla, y si no queda
+ * ninguno abajo, el primero de arriba. Nunca el recién guardado: la lista
+ * puede llegar antes que la página nueva y todavía tenerlo sin cargar.
+ */
+export function siguienteSinCargar(
+  orden: readonly { matchId: string; loaded: boolean }[],
+  guardado: string,
+): string | null {
+  const desde = orden.findIndex((partido) => partido.matchId === guardado)
+  const vuelta = [...orden.slice(desde + 1), ...orden.slice(0, Math.max(desde, 0))]
+  return vuelta.find((partido) => !partido.loaded && partido.matchId !== guardado)?.matchId ?? null
+}
+
+/**
+ * "Martín & Tomi 6-3": el ganador y sus games primero, set por set, como se
+ * canta un resultado. Un empate (FIFA) no tiene ganador y nombra a los dos.
+ * Una partida (`format.resultado`) no tiene números que cantar: "ganó Ana", o
+ * "Ana y Caro, tablas".
+ */
+export function resumenGuardado(
+  pairAName: string,
+  pairBName: string,
+  sets: readonly SetScore[],
+  format?: MatchFormat,
+): string {
+  if (format?.resultado === true) {
+    const resultado = resultadoDeLaPartida(sets)
+    if (resultado === 'A') return `ganó ${pairAName}`
+    if (resultado === 'B') return `ganó ${pairBName}`
+    if (resultado === 'TABLAS') return `${pairAName} y ${pairBName}, tablas`
+  }
+  let setsA = 0
+  let setsB = 0
+  for (const set of sets) {
+    if (set.gamesA > set.gamesB) setsA++
+    else if (set.gamesB > set.gamesA) setsB++
+  }
+  if (setsA === setsB) return `${pairAName} ${sets.map((set) => `${set.gamesA}-${set.gamesB}`).join(' ')} ${pairBName}`
+  const ganoA = setsA > setsB
+  const marcador = sets.map((set) => (ganoA ? `${set.gamesA}-${set.gamesB}` : `${set.gamesB}-${set.gamesA}`))
+  return `${ganoA ? pairAName : pairBName} ${marcador.join(' ')}`
+}
+
+/**
+ * La familia resultado (ajedrez, odd/tasks/mas-deportes.md S3): un toque y
+ * ningún número. Cada toque es UN set que `matchError` acepta con el formato
+ * `resultado`: ganó A 1-0, ganó B 0-1, tablas 0-0.
+ */
+export type ResultadoPartida = 'A' | 'B' | 'TABLAS'
+
+export function setDeResultado(resultado: ResultadoPartida): SetScore {
+  if (resultado === 'A') return { gamesA: 1, gamesB: 0 }
+  if (resultado === 'B') return { gamesA: 0, gamesB: 1 }
+  return { gamesA: 0, gamesB: 0 }
+}
+
+/** El toque que dio una partida ya cargada, para marcarlo al corregir; `null` si no es una partida. */
+export function resultadoDeLaPartida(sets: readonly SetScore[]): ResultadoPartida | null {
+  const set = sets.length === 1 ? sets[0] : undefined
+  if (set === undefined) return null
+  if (set.gamesA === 1 && set.gamesB === 0) return 'A'
+  if (set.gamesA === 0 && set.gamesB === 1) return 'B'
+  if (set.gamesA === 0 && set.gamesB === 0) return 'TABLAS'
+  return null
+}
+
+/**
+ * Lo que la tarjeta del partido dice de cada lado: con un solo set, sus
+ * games/goles/puntos; con más de uno, los SETS ganados (sumar 11-0, 9-11, 9-11
+ * da 29 a 22 y señala al que perdió). Una partida dice 1 y 0, o ½ y ½ en
+ * tablas, como se anota en ajedrez. `['–', '–']` sin resultado.
+ */
+export function marcadorDeTarjeta(sets: readonly SetScore[], format: MatchFormat): [string, string] {
+  if (sets.length === 0) return ['–', '–']
+  if (format.resultado === true && resultadoDeLaPartida(sets) === 'TABLAS') return ['½', '½']
+  const [solo] = sets
+  if (sets.length === 1 && solo !== undefined) return [String(solo.gamesA), String(solo.gamesB)]
+  const won = (mine: 'gamesA' | 'gamesB', theirs: 'gamesA' | 'gamesB') =>
+    String(sets.filter((set) => set[mine] > set[theirs]).length)
+  return [won('gamesA', 'gamesB'), won('gamesB', 'gamesA')]
 }

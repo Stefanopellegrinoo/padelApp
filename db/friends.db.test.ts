@@ -12,6 +12,15 @@ import {
   updateCasualMatch,
   deleteCasualMatch,
   casualParticipantIds,
+  friendshipWith,
+  addFriend,
+  cancelFriendRequest,
+  acceptFriendRequestFrom,
+  rejectFriendRequest,
+  genteDeTusTorneos,
+  torneosCompartidosCon,
+  playersWithAccount,
+  type GenteDeTorneo,
   type SharedMatch,
   type TournamentMatch,
   type CasualMatch,
@@ -238,9 +247,9 @@ function comoTorneo(
  *
  * Por qué NO se usa `lockPair`: es la vía obvia para fijar una pareja antes
  * del sorteo, y se descartó porque no aplica acá.
- * `assertLocksAndGuests` (`db/validate.ts:207-211`) exige que toda pareja
- * fijada a mano incluya a un invitado -- "dos jugadores del torneo no se
- * pueden poner juntos" -- y un invitado (`addGuest`, `db/matchday.ts` arriba
+ * Cuando se escribió, `lockPair` exigía que toda pareja fijada a mano
+ * incluyera a un invitado (hoy ya no: dos del plantel se pueden trabar, y
+ * este helper sigue valiendo igual porque no depende de eso) -- y un invitado (`addGuest`, `db/matchday.ts` arriba
  * de `lockPair`) se crea SIN `player_id`. `match_participants` exige
  * `player_id is not null` (0071): un invitado nunca aparece ahí. Fijar a
  * `admin`+`otro` con un lock es imposible sin volver a uno de los dos un
@@ -828,6 +837,22 @@ describe('friendsOf', () => {
     const conTres = amigos.find((f) => f.playerId === tres.playerId)
     expect(conTres?.accepted).toBe(false)
     expect(conTres?.theyAsked).toBe(false)
+  })
+
+  it('trae cuándo se pidió (`created_at`): de ahí sale "hace N días" en "Pedidos enviados"', async () => {
+    const uno = await createTestUser()
+    const dos = await createTestUser()
+    await requestFriendship(uno.client, dos.playerId)
+    const { data: fila, error } = await adminClient()
+      .from('friendships')
+      .select('created_at')
+      .eq('requested_by', uno.playerId)
+      .single()
+    if (error !== null) throw new Error(error.message)
+
+    const [conDos] = await friendsOf(uno.client)
+    expect(conDos?.createdAt).toBe(fila.created_at)
+    expect((await friendsOf(dos.client))[0]?.createdAt).toBe(fila.created_at)
   })
 
   it('no ve amistades ajenas', async () => {
@@ -1700,4 +1725,609 @@ describe('casualParticipantIds', () => {
     expect(await casualParticipantIds(yo.client, '')).toEqual([])
     await expect(casualParticipantIds(yo.client, 'no-es-uuid')).rejects.toThrow('Ese ID no es válido.')
   })
+})
+
+
+// ── amigos fáciles, A: la amistad desde el perfil del torneo
+// (odd/tasks/amigos-faciles.md, S2) ──────────────────────────────────────────
+// Todo por el par (`friendPlayerId`), nunca por el id de la fila: la pantalla
+// sólo conoce a la persona. Cada rechazo se asierta también sobre la fila,
+// releída con `adminClient()`: un error que igual borró o aceptó es peor que
+// ninguno.
+
+/** La fila del par tal cual está en la base (o `null`), sin pasar por la RLS. */
+async function filaDelPar(a: string, b: string) {
+  const [playerA, playerB] = a < b ? [a, b] : [b, a]
+  const { data, error } = await adminClient()
+    .from('friendships')
+    .select('id, requested_by, accepted_at, created_at')
+    .eq('player_a', playerA)
+    .eq('player_b', playerB)
+  if (error !== null) throw new Error(error.message)
+  expect(data.length).toBeLessThanOrEqual(1)
+  return data[0] ?? null
+}
+
+describe('friendshipWith', () => {
+  it('dice en qué está la amistad con esa persona, desde cada lado', async () => {
+    const yo = await createTestUser()
+    const otro = await createTestUser()
+
+    expect(await friendshipWith(yo.client, otro.playerId)).toEqual({ kind: 'none' })
+
+    await requestFriendship(yo.client, otro.playerId)
+    const fila = await filaDelPar(yo.playerId, otro.playerId)
+    expect(await friendshipWith(yo.client, otro.playerId)).toEqual({ kind: 'sent', friendshipId: fila?.id })
+    // `requestedAt` es el `created_at` de la fila: de ahí sale "Hace 2 días".
+    expect(await friendshipWith(otro.client, yo.playerId)).toEqual({
+      kind: 'received',
+      friendshipId: fila?.id,
+      requestedAt: fila?.created_at,
+    })
+
+    await acceptFriendship(otro.client, fila!.id)
+    expect(await friendshipWith(yo.client, otro.playerId)).toEqual({ kind: 'friends', friendshipId: fila?.id })
+    expect(await friendshipWith(otro.client, yo.playerId)).toEqual({ kind: 'friends', friendshipId: fila?.id })
+  })
+
+  it('con uno mismo no hay amistad posible: null', async () => {
+    const yo = await createTestUser()
+    expect(await friendshipWith(yo.client, yo.playerId)).toBeNull()
+  })
+
+  it('un tercero no ve la amistad ajena: para él, ninguna', async () => {
+    const uno = await createTestUser()
+    const dos = await createTestUser()
+    const ajeno = await createTestUser()
+    await amistadAceptada(uno.playerId, dos.playerId)
+
+    expect(await friendshipWith(ajeno.client, dos.playerId)).toEqual({ kind: 'none' })
+  })
+
+  it('un id que no es uuid da "Ese ID no es válido."', async () => {
+    const yo = await createTestUser()
+    await expect(friendshipWith(yo.client, 'no-es-uuid')).rejects.toThrow('Ese ID no es válido.')
+  })
+})
+
+describe('addFriend', () => {
+  it('sin nada entre los dos, manda el pedido: una fila pendiente pedida por mí', async () => {
+    const yo = await createTestUser()
+    const otro = await createTestUser()
+
+    expect(await addFriend(yo.client, otro.playerId)).toBe('sent')
+
+    const fila = await filaDelPar(yo.playerId, otro.playerId)
+    expect(fila?.requested_by).toBe(yo.playerId)
+    expect(fila?.accepted_at).toBeNull()
+  })
+
+  it('si el otro ya me había pedido, acepta SU pedido en vez de crear otro', async () => {
+    const yo = await createTestUser()
+    const otro = await createTestUser()
+    await requestFriendship(otro.client, yo.playerId)
+    const antes = await filaDelPar(yo.playerId, otro.playerId)
+
+    expect(await addFriend(yo.client, otro.playerId)).toBe('friends')
+
+    const despues = await filaDelPar(yo.playerId, otro.playerId)
+    expect(despues?.id).toBe(antes?.id)
+    expect(despues?.requested_by).toBe(otro.playerId)
+    expect(despues?.accepted_at).not.toBeNull()
+  })
+
+  it('una pantalla vieja (ya pedido, o ya amigos) no toca la fila', async () => {
+    const yo = await createTestUser()
+    const otro = await createTestUser()
+    await requestFriendship(yo.client, otro.playerId)
+    const pedido = await filaDelPar(yo.playerId, otro.playerId)
+
+    expect(await addFriend(yo.client, otro.playerId)).toBe('sent')
+    expect(await filaDelPar(yo.playerId, otro.playerId)).toEqual(pedido)
+
+    const amigo = await createTestUser()
+    await amistadAceptada(amigo.playerId, yo.playerId)
+    const amistad = await filaDelPar(yo.playerId, amigo.playerId)
+    expect(await addFriend(yo.client, amigo.playerId)).toBe('friends')
+    expect(await filaDelPar(yo.playerId, amigo.playerId)).toEqual(amistad)
+  })
+
+  it('a uno mismo no: EdgeError y ninguna fila', async () => {
+    const yo = await createTestUser()
+    await expect(addFriend(yo.client, yo.playerId)).rejects.toThrow('No te podés agregar a vos mismo como amigo.')
+  })
+})
+
+describe('cancelFriendRequest (Deshacer)', () => {
+  it('borra mi pedido pendiente', async () => {
+    const yo = await createTestUser()
+    const otro = await createTestUser()
+    await requestFriendship(yo.client, otro.playerId)
+
+    await cancelFriendRequest(yo.client, otro.playerId)
+
+    expect(await filaDelPar(yo.playerId, otro.playerId)).toBeNull()
+  })
+
+  it('si el otro ya aceptó, no borra la amistad', async () => {
+    const yo = await createTestUser()
+    const otro = await createTestUser()
+    await amistadAceptada(yo.playerId, otro.playerId)
+    const antes = await filaDelPar(yo.playerId, otro.playerId)
+
+    await expect(cancelFriendRequest(yo.client, otro.playerId)).rejects.toThrow(
+      'No se pudo deshacer: el pedido ya no está pendiente.',
+    )
+    expect(await filaDelPar(yo.playerId, otro.playerId)).toEqual(antes)
+  })
+
+  it('no borra un pedido que me hizo el otro: ése se rechaza, no se deshace', async () => {
+    const yo = await createTestUser()
+    const otro = await createTestUser()
+    await amistadPendiente(otro.playerId, yo.playerId)
+    const antes = await filaDelPar(yo.playerId, otro.playerId)
+
+    await expect(cancelFriendRequest(yo.client, otro.playerId)).rejects.toThrow(EdgeError)
+    expect(await filaDelPar(yo.playerId, otro.playerId)).toEqual(antes)
+  })
+})
+
+describe('acceptFriendRequestFrom (Aceptar en la tarjeta)', () => {
+  it('acepta el pedido que me hizo esa persona', async () => {
+    const yo = await createTestUser()
+    const otro = await createTestUser()
+    await amistadPendiente(otro.playerId, yo.playerId)
+
+    await acceptFriendRequestFrom(yo.client, otro.playerId)
+
+    expect((await filaDelPar(yo.playerId, otro.playerId))?.accepted_at).not.toBeNull()
+  })
+
+  it('si el pedido ya no está (lo canceló), avisa y no crea nada', async () => {
+    const yo = await createTestUser()
+    const otro = await createTestUser()
+
+    await expect(acceptFriendRequestFrom(yo.client, otro.playerId)).rejects.toThrow(
+      'No se pudo aceptar: el pedido ya no está.',
+    )
+    expect(await filaDelPar(yo.playerId, otro.playerId)).toBeNull()
+  })
+
+  it('mi propio pedido no lo puedo aceptar yo: la fila queda pendiente', async () => {
+    const yo = await createTestUser()
+    const otro = await createTestUser()
+    await amistadPendiente(yo.playerId, otro.playerId)
+    const antes = await filaDelPar(yo.playerId, otro.playerId)
+
+    await expect(acceptFriendRequestFrom(yo.client, otro.playerId)).rejects.toThrow(EdgeError)
+    expect(await filaDelPar(yo.playerId, otro.playerId)).toEqual(antes)
+  })
+})
+
+describe('rejectFriendRequest (✕ en la tarjeta)', () => {
+  it('borra el pedido que me hizo esa persona', async () => {
+    const yo = await createTestUser()
+    const otro = await createTestUser()
+    await amistadPendiente(otro.playerId, yo.playerId)
+
+    await rejectFriendRequest(yo.client, otro.playerId)
+
+    expect(await filaDelPar(yo.playerId, otro.playerId)).toBeNull()
+  })
+
+  it('no borra una amistad ya aceptada ni mi propio pedido', async () => {
+    const yo = await createTestUser()
+    const amigo = await createTestUser()
+    await amistadAceptada(amigo.playerId, yo.playerId)
+    const amistad = await filaDelPar(yo.playerId, amigo.playerId)
+    await expect(rejectFriendRequest(yo.client, amigo.playerId)).rejects.toThrow(
+      'No se pudo rechazar: el pedido ya no está pendiente.',
+    )
+    expect(await filaDelPar(yo.playerId, amigo.playerId)).toEqual(amistad)
+
+    const otro = await createTestUser()
+    await amistadPendiente(yo.playerId, otro.playerId)
+    const mio = await filaDelPar(yo.playerId, otro.playerId)
+    await expect(rejectFriendRequest(yo.client, otro.playerId)).rejects.toThrow(EdgeError)
+    expect(await filaDelPar(yo.playerId, otro.playerId)).toEqual(mio)
+  })
+
+  it('un tercero no puede borrar el pedido ajeno', async () => {
+    const uno = await createTestUser()
+    const dos = await createTestUser()
+    const ajeno = await createTestUser()
+    await amistadPendiente(uno.playerId, dos.playerId)
+    const antes = await filaDelPar(uno.playerId, dos.playerId)
+
+    await expect(rejectFriendRequest(ajeno.client, uno.playerId)).rejects.toThrow(EdgeError)
+    await expect(cancelFriendRequest(ajeno.client, dos.playerId)).rejects.toThrow(EdgeError)
+    expect(await filaDelPar(uno.playerId, dos.playerId)).toEqual(antes)
+  })
+})
+
+// ── gente de tus torneos (odd/tasks/amigos-faciles.md, T2, S3) ──────────────
+
+/** El nombre de una temporada de test, releído con `service_role`. */
+async function nombreDeTemporada(seasonId: string): Promise<string> {
+  const { data, error } = await adminClient().from('seasons').select('name').eq('id', seasonId).single()
+  if (error !== null) throw new Error(error.message)
+  return data.name
+}
+
+/**
+ * Una fecha de la temporada de `squad` en la que juegan todos MENOS `ausente`:
+ * comparten el torneo con él, pero no esa fecha. 9 en el plantel, 8 presentes.
+ */
+async function unaFechaSin(admin: TestUser, ausente: string, otros: string[]): Promise<string> {
+  const squad = [ausente, ...otros, ...(await fillerPlayers(8 - otros.length))]
+  const { seasonId, entryIds, disciplineId } = await createSeason({
+    admin,
+    squad,
+    disciplines: [{ kind: 'PADEL', pairSize: 2, config: defaultConfig(8, 2) }],
+  })
+  const matchdayId = await createMatchday(admin.client, seasonId, '2026-08-10', disciplineId)
+  for (const [index, entryId] of entryIds.entries()) {
+    await setAttendance(admin.client, matchdayId, entryId, index === 0 ? 'ABSENT' : 'PLAYING')
+  }
+  await generatePairs(admin.client, matchdayId)
+  return seasonId
+}
+
+const ids = (gente: GenteDeTorneo[]) => gente.map((persona) => persona.playerId)
+const de = (gente: GenteDeTorneo[], playerId: string) => gente.find((persona) => persona.playerId === playerId)
+
+// Los dos techos que ya mordieron a este repo: PostgREST corta cada select
+// en 1000 filas sin avisar, y una IN de ~219 uuids da 414. Escena armada a
+// granel con `service_role` (un insert por tabla), con su disciplina y sus
+// asientos de disciplina: los tripwires globales de `discipline.db.test.ts`.
+async function aGranel(admin: TestUser, temporadas: number, porTemporada: string[][]): Promise<string[]> {
+  const db = adminClient()
+  const { data: seasons, error } = await db
+    .from('seasons')
+    .insert(Array.from({ length: temporadas }, (_, i) => ({ name: `Granel ${Date.now()}-${i}`, created_by: admin.userId })))
+    .select('id')
+  if (error !== null) throw new Error(error.message)
+  const seasonIds = seasons.map((season) => season.id)
+  const { data: disciplines, error: dError } = await db
+    .from('disciplines')
+    .insert(seasonIds.map((season_id) => ({ season_id, kind: 'PADEL', config: defaultConfig(8) as never, position: 0 })))
+    .select('id, season_id')
+  if (dError !== null) throw new Error(dError.message)
+  const filas = seasonIds.flatMap((season_id, i) =>
+    (porTemporada[i] ?? []).map((player_id, j) => ({ season_id, player_id, display_name: `Granel ${j}`, kind: 'SQUAD' })),
+  )
+  const { data: entries, error: eError } = await db.from('entries').insert(filas).select('id, season_id')
+  if (eError !== null) throw new Error(eError.message)
+  const disciplinaDe = new Map(disciplines.map((d) => [d.season_id, d.id]))
+  const { error: deError } = await db.from('discipline_entries').insert(
+    entries.map((entry, seed_position) => ({
+      discipline_id: disciplinaDe.get(entry.season_id)!,
+      entry_id: entry.id,
+      season_id: entry.season_id,
+      seed_position,
+    })),
+  )
+  if (deError !== null) throw new Error(deError.message)
+  return seasonIds
+}
+
+/** Le pone nombre y fecha de creación a cada temporada, con `service_role`: el orden de S11 sale de ahí. */
+async function escenaDeTorneos(temporadas: Array<[string, string, string]>): Promise<void> {
+  for (const [id, name, created_at] of temporadas) {
+    const { error } = await adminClient().from('seasons').update({ name, created_at }).eq('id', id)
+    if (error !== null) throw new Error(error.message)
+  }
+}
+
+describe('genteDeTusTorneos', () => {
+  it('sólo gente con cuenta de mis torneos: ni yo, ni amigos, ni pedidos en ninguna dirección, ni lugares sin reclamar', async () => {
+    const yo = await createTestUser()
+    const amigo = await createTestUser()
+    const lePedi = await createTestUser()
+    const mePidio = await createTestUser()
+    const conocido = await createTestUser()
+    const ajeno = await createTestUser()
+    const sinReclamar = await createTestUser()
+    const { seasonId, entryIds } = await createSeason({
+      admin: yo,
+      squad: [yo.playerId, amigo.playerId, lePedi.playerId, mePidio.playerId, conocido.playerId, sinReclamar.playerId],
+    })
+    // Un lugar que nadie reclamó: el asiento sin `player_id`.
+    const { error } = await adminClient().from('entries').update({ player_id: null }).eq('id', entryIds[5]!)
+    if (error !== null) throw new Error(error.message)
+    // `ajeno` juega otro torneo, sin mí.
+    await createSeason({ admin: ajeno, squad: [ajeno.playerId, amigo.playerId] })
+    await amistadAceptada(amigo.playerId, yo.playerId)
+    await amistadPendiente(yo.playerId, lePedi.playerId)
+    await amistadPendiente(mePidio.playerId, yo.playerId)
+
+    const gente = await genteDeTusTorneos(yo.client)
+
+    // Comparte el torneo y nunca jugó una fecha conmigo: aparece, con 0 fechas.
+    expect(gente).toEqual([
+      {
+        playerId: conocido.playerId,
+        displayName: await nombreDe(conocido.playerId),
+        seasonIds: [seasonId],
+        torneos: [await nombreDeTemporada(seasonId)],
+        fechasJuntos: 0,
+      },
+    ])
+  })
+
+  it('sin torneos, nadie', async () => {
+    const yo = await createTestUser()
+    expect(await genteDeTusTorneos(yo.client)).toEqual([])
+  })
+
+  it('cuenta las fechas que jugamos los dos (no los partidos), y ordena por eso', async () => {
+    const yo = await createTestUser()
+    const dosFechas = await createTestUser()
+    const unaFecha = await createTestUser()
+    const ninguna = await createTestUser()
+
+    // Torneo 1: los tres jugamos su fecha. En una fecha nos cruzamos en más de
+    // un partido -- cuenta una fecha, no tres partidos.
+    const relleno1 = await fillerPlayers(5)
+    const t1 = await unaFechaJugada({ admin: yo, pairSize: 2, squad: [yo.playerId, dosFechas.playerId, unaFecha.playerId, ...relleno1] })
+    // Torneo 2: `dosFechas` y yo otra vez.
+    const t2 = await unaFechaJugada({ admin: yo, pairSize: 2, squad: [yo.playerId, dosFechas.playerId, ...(await fillerPlayers(6))] })
+    // Torneo 3: `unaFecha` juega una fecha a la que yo falté -- no suma.
+    const t3 = await unaFechaSin(yo, yo.playerId, [unaFecha.playerId])
+    // Torneo 4: con `ninguna` sólo compartimos el torneo.
+    const t4 = await createSeason({ admin: yo, squad: [yo.playerId, ninguna.playerId] })
+
+    const gente = await genteDeTusTorneos(yo.client)
+
+    // El torneo más nuevo primero (S11): t2 se creó después que t1.
+    expect(de(gente, dosFechas.playerId)).toEqual({
+      playerId: dosFechas.playerId,
+      displayName: await nombreDe(dosFechas.playerId),
+      seasonIds: [t2.seasonId, t1.seasonId],
+      torneos: [await nombreDeTemporada(t2.seasonId), await nombreDeTemporada(t1.seasonId)],
+      fechasJuntos: 2,
+    })
+    expect(de(gente, unaFecha.playerId)?.fechasJuntos).toBe(1)
+    expect(de(gente, unaFecha.playerId)?.torneos).toHaveLength(2)
+    expect(de(gente, unaFecha.playerId)?.torneos).toContain(await nombreDeTemporada(t3))
+    expect(de(gente, ninguna.playerId)).toMatchObject({
+      fechasJuntos: 0,
+      seasonIds: [t4.seasonId],
+      torneos: [await nombreDeTemporada(t4.seasonId)],
+    })
+    // Un relleno del torneo 1 jugó esa fecha conmigo, pero es un jugador
+    // tipeado, sin cuenta: no aparece (S3, "tienen cuenta").
+    expect(de(gente, relleno1[0]!)).toBeUndefined()
+
+    // Primero más fechas; con las mismas, por nombre y después por id: un orden total.
+    const orden = [...gente].sort(
+      (a, b) =>
+        b.fechasJuntos - a.fechasJuntos ||
+        a.displayName.localeCompare(b.displayName, 'es') ||
+        (a.playerId < b.playerId ? -1 : 1),
+    )
+    expect(ids(gente)).toEqual(ids(orden))
+    expect(ids(gente)[0]).toBe(dosFechas.playerId)
+    expect(ids(gente).at(-1)).toBe(ninguna.playerId)
+  })
+
+  // S11: qué torneo va primero tiene que ser siempre el mismo.
+  it('los torneos de cada persona: el más nuevo primero; con la misma fecha, por nombre; seasonIds en el mismo orden', async () => {
+    const yo = await createTestUser()
+    const otro = await createTestUser()
+    const viejo = await createSeason({ admin: yo, squad: [yo.playerId, otro.playerId] })
+    const nuevoB = await createSeason({ admin: yo, squad: [yo.playerId, otro.playerId] })
+    const nuevoA = await createSeason({ admin: yo, squad: [yo.playerId, otro.playerId] })
+    await escenaDeTorneos([
+      [viejo.seasonId, `Viejo ${Date.now()}`, '2026-01-01T00:00:00Z'],
+      [nuevoB.seasonId, `Nuevo B ${Date.now()}`, '2026-03-01T00:00:00Z'],
+      [nuevoA.seasonId, `Nuevo A ${Date.now()}`, '2026-03-01T00:00:00Z'],
+    ])
+
+    const [persona] = await genteDeTusTorneos(yo.client)
+
+    expect(persona?.seasonIds).toEqual([nuevoA.seasonId, nuevoB.seasonId, viejo.seasonId])
+    expect(persona?.torneos).toEqual([
+      await nombreDeTemporada(nuevoA.seasonId),
+      await nombreDeTemporada(nuevoB.seasonId),
+      await nombreDeTemporada(viejo.seasonId),
+    ])
+    // Y lo mismo en los pedidos (`torneosCompartidosCon`).
+    expect((await torneosCompartidosCon(yo.client, [otro.playerId])).get(otro.playerId)).toEqual(persona?.torneos)
+  })
+
+  it('al pedirle amistad deja de aparecer; si rechaza, vuelve (S3)', async () => {
+    const yo = await createTestUser()
+    const otro = await createTestUser()
+    await createSeason({ admin: yo, squad: [yo.playerId, otro.playerId] })
+
+    expect(ids(await genteDeTusTorneos(yo.client))).toEqual([otro.playerId])
+    expect(ids(await genteDeTusTorneos(otro.client))).toEqual([yo.playerId])
+
+    await addFriend(yo.client, otro.playerId)
+    expect(await genteDeTusTorneos(yo.client)).toEqual([])
+    expect(await genteDeTusTorneos(otro.client)).toEqual([])
+
+    await rejectFriendRequest(otro.client, yo.playerId)
+    expect(ids(await genteDeTusTorneos(yo.client))).toEqual([otro.playerId])
+  })
+
+  it('más de 1000 personas en mis torneos: no corta, y quien no tiene cuenta no aparece', async () => {
+    const yo = await createTestUser()
+    const conCuenta = [await createTestUser(), await createTestUser(), await createTestUser()]
+    const db = adminClient()
+    // 1100 jugadores tipeados, sin cuenta: llenan la primera página de asientos.
+    const { data: players, error } = await db
+      .from('players')
+      .insert(Array.from({ length: 1100 }, (_, i) => ({ display_name: `Granel ${Date.now()}-${i}` })))
+      .select('id')
+    if (error !== null) throw new Error(error.message)
+    const [seasonId] = await aGranel(yo, 1, [[yo.playerId, ...players.map((p) => p.id)]])
+    // Los asientos de los que tienen cuenta, con ids que ordenan después de
+    // todos los demás: caen en la segunda página de `.order('id')`. Si la
+    // lectura cortara en 1000 filas, no aparecerían.
+    const { data: disciplina, error: dError } = await db.from('disciplines').select('id').eq('season_id', seasonId!).single()
+    if (dError !== null) throw new Error(dError.message)
+    const hex = (largo: number) => Array.from({ length: largo }, () => Math.floor(Math.random() * 16).toString(16)).join('')
+    const asientos = conCuenta.map((persona, i) => ({
+      id: `ffffffff-${hex(4)}-4${hex(3)}-8${hex(3)}-${hex(12)}`,
+      season_id: seasonId!,
+      player_id: persona.playerId,
+      display_name: `Granel con cuenta ${i}`,
+      kind: 'SQUAD',
+    }))
+    const { error: eError } = await db.from('entries').insert(asientos)
+    if (eError !== null) throw new Error(eError.message)
+    const { error: deError } = await db.from('discipline_entries').insert(
+      asientos.map((asiento, i) => ({ discipline_id: disciplina.id, entry_id: asiento.id, season_id: seasonId!, seed_position: 1101 + i })),
+    )
+    if (deError !== null) throw new Error(deError.message)
+
+    const gente = await genteDeTusTorneos(yo.client)
+
+    expect(new Set(ids(gente))).toEqual(new Set(conCuenta.map((persona) => persona.playerId)))
+    expect(gente.every((persona) => persona.fechasJuntos === 0)).toBe(true)
+  }, 60_000)
+
+  it('más de 219 torneos compartidos: no rompe la URL de la IN', async () => {
+    const yo = await createTestUser()
+    const otro = await createTestUser()
+    await aGranel(yo, 250, Array.from({ length: 250 }, () => [yo.playerId, otro.playerId]))
+
+    const gente = await genteDeTusTorneos(yo.client)
+
+    expect(ids(gente)).toEqual([otro.playerId])
+    expect(gente[0]?.torneos).toHaveLength(250)
+  }, 60_000)
+})
+
+// ── quien borró su cuenta (odd/tasks/amigos-faciles.md, S2-S3, L13) ─────────
+// `delete_my_account` (0108) deja el asiento y su `player_id`, pero el jugador
+// queda sin `user_id`: no hay a quién mandarle un pedido. Se borra por el
+// camino real, llamando la función con la sesión de quien se va.
+
+async function borrarCuenta(persona: TestUser): Promise<void> {
+  const { error } = await persona.client.rpc('delete_my_account')
+  if (error !== null) throw new Error(error.message)
+}
+
+/** Todas las filas de `friendships` de un jugador, releídas con `service_role`. */
+async function amistadesDe(playerId: string) {
+  const { data, error } = await adminClient()
+    .from('friendships')
+    .select('*')
+    .or(`player_a.eq.${playerId},player_b.eq.${playerId}`)
+    .order('id', { ascending: true })
+  if (error !== null) throw new Error(error.message)
+  return data
+}
+
+describe('quien borró su cuenta', () => {
+  async function escena() {
+    const yo = await createTestUser()
+    const otro = await createTestUser()
+    const seFue = await createTestUser()
+    await createSeason({ admin: yo, squad: [yo.playerId, otro.playerId, seFue.playerId] })
+    await borrarCuenta(seFue)
+    return { yo, otro, seFue }
+  }
+
+  it('no aparece en "Gente de tus torneos"', async () => {
+    const { yo, otro } = await escena()
+    expect(ids(await genteDeTusTorneos(yo.client))).toEqual([otro.playerId])
+  })
+
+  it('en el perfil del torneo no hay control: friendshipWith da null', async () => {
+    const { yo, otro, seFue } = await escena()
+    expect(await friendshipWith(yo.client, seFue.playerId)).toBeNull()
+    expect(await friendshipWith(yo.client, otro.playerId)).toEqual({ kind: 'none' })
+  })
+
+  it('addFriend no manda el pedido: "Esa persona ya no tiene cuenta." y friendships no cambia', async () => {
+    const { yo, seFue } = await escena()
+    const antes = await amistadesDe(yo.playerId)
+
+    const intento = addFriend(yo.client, seFue.playerId)
+    await expect(intento).rejects.toThrow(EdgeError)
+    await expect(intento).rejects.toThrow('Esa persona ya no tiene cuenta.')
+
+    expect(await amistadesDe(yo.playerId)).toEqual(antes)
+    expect(await amistadesDe(seFue.playerId)).toEqual([])
+  })
+
+  it('playersWithAccount: de la gente con la que tengo contexto, sólo los que tienen cuenta', async () => {
+    const { yo, otro, seFue } = await escena()
+    const extraño = await createTestUser()
+
+    expect(await playersWithAccount(yo.client, [])).toEqual(new Set())
+    expect(await playersWithAccount(yo.client, [yo.playerId, otro.playerId, seFue.playerId, extraño.playerId])).toEqual(
+      new Set([yo.playerId, otro.playerId]),
+    )
+  })
+})
+
+// ── de dónde lo conocés (odd/tasks/amigos-faciles.md, T3, S4) ───────────────
+
+describe('torneosCompartidosCon', () => {
+  it('uno, varios o ninguno: los nombres de los torneos que comparto con cada uno, el más nuevo primero', async () => {
+    const yo = await createTestUser()
+    const uno = await createTestUser()
+    const varios = await createTestUser()
+    const ninguno = await createTestUser()
+    const t1 = await createSeason({ admin: yo, squad: [yo.playerId, uno.playerId, varios.playerId] })
+    const t2 = await createSeason({ admin: yo, squad: [yo.playerId, varios.playerId] })
+    // `ninguno` juega un torneo sin mí.
+    await createSeason({ admin: ninguno, squad: [ninguno.playerId, uno.playerId] })
+
+    const torneos = await torneosCompartidosCon(yo.client, [uno.playerId, varios.playerId, ninguno.playerId])
+
+    expect(torneos).toEqual(
+      new Map([
+        [uno.playerId, [await nombreDeTemporada(t1.seasonId)]],
+        [varios.playerId, [await nombreDeTemporada(t2.seasonId), await nombreDeTemporada(t1.seasonId)]],
+        [ninguno.playerId, []],
+      ]),
+    )
+  })
+
+  it('un torneo que administro pero no juego no es compartido', async () => {
+    const yo = await createTestUser()
+    const otro = await createTestUser()
+    // Lo creé yo (lo veo por `is_participant`), pero no tengo asiento.
+    await createSeason({ admin: yo, squad: [otro.playerId] })
+
+    expect(await torneosCompartidosCon(yo.client, [otro.playerId])).toEqual(new Map([[otro.playerId, []]]))
+  })
+
+  it('sin nadie para buscar, no lee nada', async () => {
+    const yo = await createTestUser()
+    expect(await torneosCompartidosCon(yo.client, [])).toEqual(new Map())
+  })
+
+  it('250 personas (más de las 218 que entran en una IN): van en tandas, sin romper la URL', async () => {
+    const yo = await createTestUser()
+    const { data: players, error } = await adminClient()
+      .from('players')
+      .insert(Array.from({ length: 250 }, (_, i) => ({ display_name: `Granel ${Date.now()}-${i}` })))
+      .select('id')
+    if (error !== null) throw new Error(error.message)
+    const [seasonId] = await aGranel(yo, 1, [[yo.playerId, ...players.map((p) => p.id)]])
+    const nombre = await nombreDeTemporada(seasonId!)
+
+    const torneos = await torneosCompartidosCon(yo.client, players.map((p) => p.id))
+
+    expect(torneos.size).toBe(250)
+    expect([...torneos.values()].every((nombres) => nombres.length === 1 && nombres[0] === nombre)).toBe(true)
+  }, 60_000)
+
+  it('más de 1000 torneos compartidos: pagina mis asientos y los suyos, y los nombres van en tandas', async () => {
+    const yo = await createTestUser()
+    const otro = await createTestUser()
+    await aGranel(yo, 1050, Array.from({ length: 1050 }, () => [yo.playerId, otro.playerId]))
+
+    const torneos = await torneosCompartidosCon(yo.client, [otro.playerId])
+
+    expect(torneos.get(otro.playerId)).toHaveLength(1050)
+    expect(new Set(torneos.get(otro.playerId)).size).toBe(1050)
+  }, 120_000)
 })

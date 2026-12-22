@@ -11,7 +11,12 @@ ningún otro lado: si este documento se pierde, hay que redescubrirlo.
 |---|---|
 | **Código en GitHub** | [`Stefanopellegrinoo/padelApp`](https://github.com/Stefanopellegrinoo/padelApp), **privado**. `main` es la rama por defecto y la que está en producción. Las ramas de trabajo se borran cuando entran a `main`: `feature/torneo-multi-disciplina` e `integracion/multi-disciplina-con-rapidos` entraron el 17/10 con [el corte](#el-corte-a-producción) |
 | **Base de producción** | Supabase Cloud, proyecto **`padelApp`** — ref `<tu-proyecto-ref>`, región `sa-east-1` (São Paulo), plan free |
-| **Las migraciones aplicadas** | **98**, de `0001` a `0099` (la `0017` no existe), o sea **exactamente `main`**. Desde el corte del 17/10 están registradas con el número del archivo, así que `db push` las reconoce. Antes eran 15 registradas con timestamps (ver [El corte a producción](#el-corte-a-producción)). Medido el 2026-10-17 por el POST del corte |
+| **Las migraciones aplicadas** | De `0001` a `0140` (la `0017` no existe). Las `0109`-`0111` (bowling: `matchday_scores` y `open`/`close_matchday` por ranking) se aplicaron el 2026-11-27 con `supabase db push --linked`, después de un backup completo (roles, esquema y datos) guardado fuera del repo; el conteo de filas de cada tabla dio igual antes y después. Ojo: el código que las usa está en `main` local y todavía no se publicó. Antes, el 2026-10-17, quedaron registradas con el número del archivo, así que `db push` las reconoce |
+| **Las migraciones de amigos** | Las `0112`-`0116` (el link de amistad: la tabla `friend_invites` y sus cuatro funciones) y la `0117` (`players_with_account`, quién sigue teniendo cuenta) se aplicaron el 2026-11-27 con `supabase db push --linked`, antes de publicar el código que las usa. Antes se hizo un backup completo (roles, esquema y datos) en `/home/stefano/backups/padelapp-prod/2026-11-27-193125/`. El conteo de filas dio igual en las 55 tablas que ya existían; la única diferencia es `friend_invites`, nueva y vacía. El primer intento falló antes de conectarse a la base (502 de la API de Supabase): un `--dry-run` confirmó que no se había aplicado nada y el segundo intento anduvo |
+| **Las migraciones de @usuario** | Las `0118`-`0127` (el @usuario de `players`, que se elige una sola vez; el alta `handle_new_user` lo guarda sin fallar nunca; `username_available`, `choose_my_username` y `my_username`; `players.discoverable` con `search_players_by_username`, `set_my_discoverable` y `my_discoverable`; y `player_profile`) se aplicaron el 2026-11-27 con `supabase db push --linked`, antes de publicar el código que las usa. Antes se hizo un backup completo en `/home/stefano/backups/padelapp-prod/2026-11-27-230808/`. El conteo de filas dio igual en las 56 tablas. Después del push se probó el alta en producción: en una transacción que se deshace, un @usuario libre se guarda y uno tomado o inválido queda en null, sin que falle el alta. No quedó ningún usuario de prueba. Los 16 jugadores que ya existían no tienen @usuario: lo eligen en `/elegir-usuario` la próxima vez que entran |
+| **Las migraciones de convocatorias** | Las `0128`-`0132` (el cupo de una fecha por link, `set_my_attendance` con el cupo, `push_subscriptions`, `matchdays.full_notified_at` y `take_full_notice`; ver [Convocatorias y el aviso al celular](#convocatorias-y-el-aviso-al-celular)) se aplicaron el 2026-11-30 con `supabase db push --linked`, antes de publicar el código que las usa. Antes se hizo un backup completo en `/home/stefano/backups/padelapp-prod/2026-11-30-193625/`, y después un segundo dump: los datos quedaron idénticos salvo las dos columnas nuevas de `matchdays` (nulas en las 11 fechas) y `push_subscriptions`, nueva y vacía. Las claves VAPID se generaron en `/home/stefano/backups/padelapp-prod/vapid-2026-11-30.env` (sólo lo lee el usuario) y el usuario las cargó en Vercel el 2026-12-01 |
+| **Las migraciones de equipos** | Las `0133`-`0136` (la fecha por equipos de fútbol y básquet: `formato` `TEAMS`, `matchday_team_members`, `matchday_team_scores` y las ramas `TEAMS` de `open_matchday` y `close_matchday`; ver `odd/tasks/equipos.md`) se aplicaron el 2026-12-01 con `supabase db push --linked`, antes de publicar el código que las usa. Antes se hizo un backup completo en `/home/stefano/backups/padelapp-prod/2026-12-01-230954/`, y después un segundo dump: los datos quedaron idénticos y las únicas diferencias son las dos tablas nuevas, vacías |
+| **Las migraciones de goles por jugador** | Las `0137`-`0140` (la tabla `matchday_player_goals`, el tope contra el resultado del equipo, borrar los goles de quien cambia de equipo y `save_player_goals`; ver `odd/tasks/goles-por-jugador.md`) se aplicaron el 2026-12-22 con `supabase db push --linked`, antes de publicar el código que las usa. Antes se hizo un backup completo (roles, esquema y datos) fuera del repo; los datos quedaron idénticos salvo `matchday_player_goals`, nueva y vacía. |
 | **La base TIENE datos reales** | Al 2026-10-17: 15 usuarios · 15 players · 2 torneos · 27 entries (22 del plantel) · 7 fechas (6 cerradas, 1 en armado) · 69 partidos · 54 sets · **52 premios otorgados**. `supabase/seed.sql` nunca corrió contra la nube: esto lo cargó gente usando la app |
 | **El trigger de alta** | Probado **en producción**: un alta de prueba creó su `players` con el nombre del metadata. Después se borró |
 
@@ -201,6 +206,9 @@ linkeado.
 
 ## Las dos variables, y por qué son sólo dos
 
+(Más las tres del aviso al celular, opcionales: ver *Convocatorias y el aviso
+al celular*.)
+
 ```
 NEXT_PUBLIC_SUPABASE_URL=https://<tu-proyecto-ref>.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=<tu-anon-key>
@@ -214,6 +222,37 @@ al bundle.
 
 La anon key es pública por diseño — va al navegador. Lo que protege los datos es
 RLS, no el secreto de esa clave.
+
+---
+
+## Convocatorias y el aviso al celular
+
+`odd/tasks/convocatorias.md`. Antes de publicar el código, aplicar en
+producción las migraciones nuevas con el procedimiento de *Las migraciones que
+vengan* (backup, `--dry-run`, push):
+
+- `0128`-`0129`: el cupo de una fecha por link (`matchdays.signup_cap`) y
+  `set_my_attendance` con el cupo.
+- `0130`-`0132`: el aviso de fecha completa (`push_subscriptions`,
+  `matchdays.full_notified_at` y `take_full_notice`).
+
+El aviso necesita tres variables más en Vercel (Production). Se generan una
+sola vez con `npx web-push generate-vapid-keys`; si se cambian, los
+dispositivos ya suscriptos dejan de recibir hasta que se vuelvan a activar.
+
+```
+NEXT_PUBLIC_VAPID_PUBLIC_KEY=<la clave pública>
+VAPID_PRIVATE_KEY=<la clave privada>
+VAPID_SUBJECT=mailto:<un mail tuyo>
+```
+
+`NEXT_PUBLIC_VAPID_PUBLIC_KEY` entra en el build: después de cargarla hay que
+redeployar. Sin las tres, la app anda igual: el botón "Avisame cuando se
+llene" no aparece, no sale ningún aviso y queda el cartel de "Completa". La
+privada, como la `service_role`, no va nunca a una variable `NEXT_PUBLIC_`.
+
+**En iPhone sólo anda con la app agregada a la pantalla de inicio**: Safari
+suelto no ofrece notificaciones, y el botón no aparece.
 
 ---
 

@@ -97,7 +97,8 @@ describe('ReglasDeporte — la tarjeta', () => {
 
     expect(page.querySelector('[data-reglas-deporte="d-padel"]')).not.toBeNull()
     expect(text).toContain('Reglas de Pádel')
-    expect(text).toContain('Parejas que rotan · se elige al crear el torneo')
+    expect(text).toContain('Parejas que rotan')
+    expect(text).toContain('La modalidad se elige al crear el torneo')
     expect(text).toContain('Cada fecha, todos contra todos.')
     expect(text).toContain('Masters al final con los 4 mejores.')
     expect(text).not.toMatch(/primera fecha/i)
@@ -113,9 +114,44 @@ describe('ReglasDeporte — la tarjeta', () => {
     const text = page.textContent ?? ''
 
     expect(text).toContain('Reglas de FIFA')
-    expect(text).toContain('Individual · se elige al crear el torneo')
+    expect(text).toContain('Individual')
+    expect(text).toContain('La modalidad se elige al crear el torneo')
     expect(text).toContain('Partidos a goles; se puede empatar.')
     expect(text).not.toContain('Masters')
+  })
+})
+
+describe('ReglasDeporte — fútbol por equipos (equipos.md)', () => {
+  it('la modalidad, los puntos de ganar y empatar en palabras, y ningún casillero de puesto', async () => {
+    const page = await montar({
+      kind: 'FUTBOL',
+      pairSize: 1,
+      allowsDraw: true,
+      rules: rulesFromSeed(fichaSeed('FUTBOL', 10, 'INDIVIDUAL')),
+    })
+    const text = page.textContent ?? ''
+
+    expect(text).toContain('Equipos que cambian cada fecha')
+    expect(text).toContain('Cada fecha la juegan dos equipos que se arman ese día.')
+    expect(text).toContain('Ganar da 3 puntos a cada jugador; empatar, 1. Los invitados juegan pero no suman.')
+    expect(text).not.toContain('Puntos por puesto')
+    expect(text).not.toContain('1°')
+  })
+
+  it('la hoja trae ganar, empatar y perder, y guardar un cambio manda los puntos nuevos', async () => {
+    const rules = rulesFromSeed(fichaSeed('FUTBOL', 10, 'INDIVIDUAL'))
+    const page = await montar({ kind: 'FUTBOL', pairSize: 1, allowsDraw: true, rules })
+
+    await tocar(botonDe(page, 'Personalizar reglas'))
+    const ganar = page.querySelector('[data-stepper="teamWin"]')
+    expect(ganar).not.toBeNull()
+    expect(page.querySelector('[data-stepper="teamDraw"]')).not.toBeNull()
+    expect(page.querySelector('[data-stepper="teamLoss"]')).not.toBeNull()
+    await tocar(botonDe(ganar!, '+'))
+    await tocar(botonDe(page, 'Listo'))
+
+    expect(saveDisciplineRules).toHaveBeenCalledOnce()
+    expect(saveDisciplineRules.mock.calls[0]?.[3]).toMatchObject({ config: { teamPoints: { win: 4, draw: 1, loss: 0 } } })
   })
 })
 

@@ -422,9 +422,10 @@ describe('maxMatches — el techo de partidos de la disciplina', () => {
 })
 
 describe('fichaSeed', () => {
-  it('Pádel rotan es la config de hoy más la primera fecha por nivel', () => {
+  it('Pádel rotan es la config de hoy con el set real (S6), más la primera fecha por nivel', () => {
     const { firstFecha, ...rest } = fichaSeed('PADEL', 8, 'ROTAN').config
-    expect(rest).toEqual(disciplineProfile('PADEL', defaultConfig(8, 2)).config)
+    const hoy = disciplineProfile('PADEL', defaultConfig(8, 2)).config
+    expect(rest).toEqual({ ...hoy, matchFormat: { ...hoy.matchFormat, ventaja: true } })
     expect(firstFecha).toBe('NIVEL')
   })
 
@@ -462,11 +463,35 @@ describe('fichaSeed', () => {
           expect(seed.pairSize).toBe(pairSize)
           expect(seed.fixedTeams).toBe(shapes[modality].fixedTeams)
           if (modality === 'INDIVIDUAL') expect(seed.hasMasters).toBe(false)
-          expect(seed.formatoDefault).toEqual({ kind: 'AUTO' })
+          // Bowling (S4) nace por ranking: sus fechas no tienen partidos que armar.
+          // Fútbol y básquet (equipos.md) nacen por equipos.
+          expect(seed.formatoDefault).toEqual(
+            kind === 'BOWLING'
+              ? { kind: 'RANKING' }
+              : kind === 'FUTBOL' || kind === 'BASQUET'
+                ? { kind: 'TEAMS' }
+                : { kind: 'AUTO' },
+          )
           expect(seed.allowsDraw).toBe(SPORTS[kind].allowsDraw)
         }
       }
     }
+  })
+
+  it('fútbol y básquet siembran una disciplina por equipos: de a uno, sin Masters, con su empate', () => {
+    const futbol = fichaSeed('FUTBOL', 10, 'INDIVIDUAL')
+    expect(futbol).toMatchObject({
+      pairSize: 1,
+      fixedTeams: false,
+      allowsDraw: true,
+      hasMasters: false,
+      formatoDefault: { kind: 'TEAMS' },
+    })
+    expect(futbol.config).toMatchObject({ squadSize: 10, regularMatchdays: 10, countBestOf: 8, firstFecha: 'SORTEO' })
+    expect(futbol.config.matchFormat.openScore).toBe(true)
+    expect(validateConfig(futbol.config, 1)).toEqual([])
+    expect(fichaSeed('BASQUET', 10, 'INDIVIDUAL')).toMatchObject({ allowsDraw: false, formatoDefault: { kind: 'TEAMS' } })
+    expect(() => fichaSeed('FUTBOL', 10, 'ROTAN')).toThrow()
   })
 
   it('el formato sembrado no comparte el objeto del registro', () => {
@@ -480,8 +505,8 @@ describe('fichaSeed', () => {
     expect(fichaSeed('PING_PONG', 8, 'INDIVIDUAL').hasMasters).toBe(false)
   })
 
-  it('tira si el deporte no tiene ficha o no ofrece esa modalidad', () => {
-    expect(() => fichaSeed('FUTBOL', 8, 'INDIVIDUAL')).toThrow()
+  it('tira si la ficha no ofrece esa modalidad', () => {
+    expect(() => fichaSeed('FUTBOL', 8, 'FIJAS')).toThrow()
     expect(() => fichaSeed('PADEL', 8, 'INDIVIDUAL')).toThrow()
   })
 })
@@ -501,6 +526,23 @@ describe('validateConfig con la primera fecha', () => {
   })
 })
 
+// Fecha por equipos (odd/tasks/equipos.md, T1): ganar, empatar y perder viven en la config.
+describe('validateConfig con los puntos por equipos', () => {
+  const ERROR = 'Ganar tiene que pagar al menos lo que empatar, y empatar al menos lo que perder.'
+
+  it('acepta que falten (rige 3/1/0) y unos válidos', () => {
+    expect(validateConfig(defaultConfig(10, 1), 1)).toEqual([])
+    expect(validateConfig({ ...defaultConfig(10, 1), teamPoints: { win: 2, draw: 1, loss: 0 } }, 1)).toEqual([])
+  })
+
+  it('rechaza un orden al revés o un negativo', () => {
+    expect(validateConfig({ ...defaultConfig(10, 1), teamPoints: { win: 1, draw: 3, loss: 0 } }, 1)).toContain(ERROR)
+    expect(validateConfig({ ...defaultConfig(10, 1), teamPoints: { win: 3, draw: 1, loss: -1 } }, 1)).toContain(
+      'Los puntos por ganar, empatar y perder tienen que ser enteros de 0 para arriba.',
+    )
+  })
+})
+
 /** docs/torneos-deportes.md §7: la ÚNICA regla de "a cuánto se juega esta fecha". */
 describe('effectiveMatchFormat', () => {
   const PADEL = SPORTS.PADEL.format
@@ -509,12 +551,22 @@ describe('effectiveMatchFormat', () => {
     expect(effectiveMatchFormat(PADEL, null)).toBe(PADEL)
   })
 
-  it('con formato propio, pisa sets y games y deja el resto del torneo', () => {
-    expect(effectiveMatchFormat(PADEL, { setsToWin: 2, gamesPerSet: 6 })).toEqual({
+  // La base es el formato GUARDADO del torneo, no el del registro: un torneo armado con la regla de
+  // antes la conserva aunque pádel ya juegue el set real (odd/tasks/mas-deportes.md, S6).
+  it('con formato propio, pisa sets y games y deja el resto del torneo (la ventaja incluida)', () => {
+    const deAntes = { setsToWin: 1, gamesPerSet: 4, tieBreak: true, openScore: false }
+    expect(effectiveMatchFormat(deAntes, { setsToWin: 2, gamesPerSet: 6 })).toEqual({
       setsToWin: 2,
       gamesPerSet: 6,
       tieBreak: true,
       openScore: false,
+    })
+    expect(effectiveMatchFormat({ ...deAntes, ventaja: true }, { setsToWin: 2, gamesPerSet: 6 })).toEqual({
+      setsToWin: 2,
+      gamesPerSet: 6,
+      tieBreak: true,
+      openScore: false,
+      ventaja: true,
     })
   })
 })

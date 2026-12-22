@@ -2,12 +2,13 @@
 
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
-import type { DisciplineId, MatchdayFormatSetting, MatchFormatOwn, SetScore } from '@/core'
+import type { DisciplineId, MatchdayFormatSetting, MatchFormatOwn, SetScore, Team, TeamScore } from '@/core'
 import { EdgeError } from '@/db/errors'
 import { promoteGuest } from '@/db/entries'
 import {
   addGuest,
   addLooseGuestSeat,
+  addTeamGuest,
   advancePhase,
   cancelMatchday,
   clearPairs,
@@ -16,21 +17,30 @@ import {
   generateMastersPairs,
   generatePairs,
   lockPair,
+  moveToOtherTeam,
   nameGuest,
   openMatchday,
+  proposeTeams,
   redraftMatchday,
   removeGuest,
   removeLooseGuestSeat,
+  removeTeamGuest,
   reopenMatchday,
+  savePlayerGoals,
   saveResult,
+  saveScore,
+  saveTeamScore,
   seedAttendances,
   setAttendance,
   setMatchdayDate,
   setMatchdayFormat,
   setMatchFormat,
+  setMyAttendance,
+  setSignupCap,
   syncGuestSeat,
   unlockPair,
 } from '@/db/matchday'
+import { notifyIfFull, savePushSubscription } from '@/db/push'
 import { pairLocksOf } from '@/db/read'
 import { serverClient } from '@/db/server'
 
@@ -97,6 +107,56 @@ export async function toggleAttendance(
 }
 
 /**
+ * El cupo de una fecha por link. Pasa por `inDraft` como el resto del armado
+ * (ahí la siembra no hace nada) y la base rebota si queda por debajo de los
+ * anotados: "Ya hay 9 anotados."
+ */
+export async function changeSignupCap(
+  seasonId: string,
+  matchdayId: string,
+  matchdayNumber: number,
+  cap: number,
+): Promise<WriteResult> {
+  return inDraft(seasonId, matchdayId, matchdayNumber, (supabase) => setSignupCap(supabase, matchdayId, cap))
+}
+
+/**
+ * El jugador se anota (o se baja) solo en una fecha por link. No pasa por
+ * `inDraft`: ése siembra asistencias con permisos de admin, y acá quien toca
+ * es cualquiera del plantel. El cupo lo cuida `set_my_attendance`: "La fecha
+ * está completa." vuelve como error.
+ *
+ * Si con esta anotación se llenó, avisa al organizador (`notifyIfFull`, T4).
+ * El aviso no tira: la anotación queda aunque el envío falle.
+ */
+export async function setMySignup(seasonId: string, matchdayId: string, playing: boolean): Promise<WriteResult> {
+  try {
+    const supabase = await serverClient()
+    await setMyAttendance(supabase, matchdayId, playing ? 'PLAYING' : 'ABSENT')
+    if (playing) await notifyIfFull(supabase, matchdayId)
+  } catch (error) {
+    if (error instanceof EdgeError) return { ok: false, error: error.message }
+    throw error
+  }
+
+  // La fecha, la lista de fechas e Inicio muestran cuántos van.
+  revalidatePath(`/torneo/${seasonId}`, 'layout')
+  revalidatePath('/torneos')
+  return { ok: true }
+}
+
+/** "Avisame cuando se llene": guarda este dispositivo para el aviso de fecha completa. */
+export async function subscribeToFullNotice(subscription: unknown): Promise<WriteResult> {
+  try {
+    await savePushSubscription(await serverClient(), subscription)
+    return { ok: true }
+  } catch (error) {
+    if (error instanceof EdgeError) return { ok: false, error: error.message }
+    throw error
+  }
+}
+
+/**
  * El nombre del invitado, y después `syncGuestSeat` — que acá es la única
  * salida de un caso real: con número par y un invitado YA NOMBRADO,
  * `syncGuestSeat` lo deja (alguien lo puso a propósito) y la fecha queda impar
@@ -149,6 +209,37 @@ export async function setGuestPartner(
 }
 
 /**
+ * Arma a mano una pareja de dos del plantel. Lo que no se arme a mano sale del
+ * sorteo; si se arman todas, la fecha queda entera a mano. Borra las parejas
+ * ya sorteadas por el mismo motivo que `setGuestPartner`.
+ */
+export async function lockHandPair(
+  seasonId: string,
+  matchdayId: string,
+  matchdayNumber: number,
+  entryA: string,
+  entryB: string,
+): Promise<WriteResult> {
+  return inDraft(seasonId, matchdayId, matchdayNumber, async (supabase) => {
+    await lockPair(supabase, matchdayId, entryA, entryB)
+    await clearPairs(supabase, matchdayId)
+  })
+}
+
+/** Deshace una pareja a mano: los dos vuelven al sorteo. */
+export async function unlockHandPair(
+  seasonId: string,
+  matchdayId: string,
+  matchdayNumber: number,
+  lockId: string,
+): Promise<WriteResult> {
+  return inDraft(seasonId, matchdayId, matchdayNumber, async (supabase) => {
+    await unlockPair(supabase, lockId)
+    await clearPairs(supabase, matchdayId)
+  })
+}
+
+/**
  * Lo mismo que `inDraft` pero sin sembrar asistencias: la fecha ya no está en
  * armado y `seedAttendances` rebotaría con "El presentismo sólo se toca con la
  * fecha en armado".
@@ -181,6 +272,43 @@ export async function saveMatchResult(
 ): Promise<WriteResult> {
   return onMatchday(seasonId, matchdayNumber, async (supabase) => {
     await saveResult(supabase, matchId, sets)
+  })
+}
+
+/** Los pinos de un presente en una fecha por ranking (bowling, S4). `saveScore` reemplaza el total anterior. */
+export async function saveMatchdayScore(
+  seasonId: string,
+  matchdayNumber: number,
+  matchdayId: string,
+  entryId: string,
+  score: number,
+): Promise<WriteResult> {
+  return onMatchday(seasonId, matchdayNumber, async (supabase) => {
+    await saveScore(supabase, matchdayId, entryId, score)
+  })
+}
+
+/** Los goles de los dos equipos en una fecha por equipos (odd/tasks/equipos.md). `saveTeamScore` reemplaza los anteriores. */
+export async function saveTheTeamScore(
+  seasonId: string,
+  matchdayNumber: number,
+  matchdayId: string,
+  score: TeamScore,
+): Promise<WriteResult> {
+  return onMatchday(seasonId, matchdayNumber, async (supabase) => {
+    await saveTeamScore(supabase, matchdayId, score)
+  })
+}
+
+/** Los goles por jugador de una fecha por equipos (odd/tasks/goles-por-jugador.md): todos juntos, reemplazan. */
+export async function saveThePlayerGoals(
+  seasonId: string,
+  matchdayNumber: number,
+  matchdayId: string,
+  goals: Record<string, number>,
+): Promise<WriteResult> {
+  return onMatchday(seasonId, matchdayNumber, async (supabase) => {
+    await savePlayerGoals(supabase, matchdayId, new Map(Object.entries(goals)))
   })
 }
 
@@ -399,6 +527,59 @@ export async function drawPairs(
 ): Promise<WriteResult> {
   return inDraft(seasonId, matchdayId, matchdayNumber, async (supabase) => {
     await generatePairs(supabase, matchdayId)
+  })
+}
+
+/**
+ * "Armar equipos" y "Volver a armar" (odd/tasks/equipos.md): `proposeTeams`
+ * reemplaza los que hubiera. Cambiar quién viene no los toca —`toggleAttendance`
+ * no sabe de equipos—: la pantalla avisa y `open_matchday` no abre hasta que
+ * se vuelvan a armar.
+ */
+export async function proposeTheTeams(
+  seasonId: string,
+  matchdayId: string,
+  matchdayNumber: number,
+): Promise<WriteResult> {
+  return inDraft(seasonId, matchdayId, matchdayNumber, async (supabase) => {
+    await proposeTeams(supabase, matchdayId)
+  })
+}
+
+/** Tocar a alguien de un equipo lo pasa al otro. */
+export async function moveToTheOtherTeam(
+  seasonId: string,
+  matchdayId: string,
+  matchdayNumber: number,
+  entryId: string,
+): Promise<WriteResult> {
+  return inDraft(seasonId, matchdayId, matchdayNumber, async (supabase) => {
+    await moveToOtherTeam(supabase, matchdayId, entryId)
+  })
+}
+
+/** Un invitado con nombre, directo a un equipo: juega pero no suma puntos. */
+export async function addGuestToTeam(
+  seasonId: string,
+  matchdayId: string,
+  matchdayNumber: number,
+  team: Team,
+  displayName: string,
+): Promise<WriteResult> {
+  return inDraft(seasonId, matchdayId, matchdayNumber, async (supabase) => {
+    await addTeamGuest(supabase, matchdayId, team, displayName)
+  })
+}
+
+/** Saca a un invitado de su equipo y de la fecha. */
+export async function removeTheTeamGuest(
+  seasonId: string,
+  matchdayId: string,
+  matchdayNumber: number,
+  entryId: string,
+): Promise<WriteResult> {
+  return inDraft(seasonId, matchdayId, matchdayNumber, async (supabase) => {
+    await removeTeamGuest(supabase, matchdayId, entryId)
   })
 }
 

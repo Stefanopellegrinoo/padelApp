@@ -11,8 +11,11 @@ import {
   rulesHints,
   withFormatoChoice,
   withGroups,
+  withTeamPoints,
+  withVentaja,
   type DisciplineRules,
 } from './personalizar-reglas-state'
+import { setError } from '@/db/validate'
 
 const rulesOf = (kind: SportId, squad: number, modality: Modality) => rulesFromSeed(fichaSeed(kind, squad, modality))
 const withConfig = (rules: DisciplineRules, patch: Partial<SeasonConfig>): DisciplineRules => ({
@@ -27,7 +30,7 @@ describe('rulesHints', () => {
   it('Pádel 8 que rotan: cada ayuda dice la consecuencia del número', () => {
     expect(rulesHints('PADEL', PADEL, 2)).toEqual({
       setsToWin: '1 = un solo set. 2 = al mejor de 3.',
-      gamesPerSet: 'Con tie-break: el set termina en 4 justo.',
+      gamesPerSet: 'A 4 con ventaja de 2: 4-2, 5-3, o 5-4 con tie-break.',
       formato: 'Con 8 jugadores: todos contra todos (6 partidos). Se puede cambiar al armar cada fecha.',
       points: 'Cuántos suma cada puesto de la fecha. Hay un puesto por pareja.',
       maxMatches: 'El máximo que entra en una tarde. Con 12 jugadores, todos contra todos son 15.',
@@ -74,7 +77,8 @@ describe('rulesHints', () => {
   })
 
   it('games por set: sin tie-break se gana por 2 desde el número elegido', () => {
-    const format = { ...PADEL.config.matchFormat, tieBreak: false, gamesPerSet: 6 }
+    // Sin la ventaja de la ficha de hoy: es la regla "se gana por 2" a secas.
+    const format = { ...PADEL.config.matchFormat, tieBreak: false, gamesPerSet: 6, ventaja: false }
     expect(rulesHints('PADEL', withConfig(PADEL, { matchFormat: format }), 2).gamesPerSet).toBe(
       'Se gana por 2: 6-4, 7-5…',
     )
@@ -183,14 +187,25 @@ const pressed = (html: string) =>
   [...html.matchAll(/<button[^>]*aria-pressed="true"[^>]*>(.*?)<\/button>/g)].map((m) => (m[1] ?? '').replace(/<[^>]+>/g, ''))
 
 describe('PersonalizarReglas', () => {
-  it('es un diálogo modal con título, subtítulo y una cruz de 44px', () => {
+  it('es una hoja de abajo (la `.hoja` de app/ui), modal, con título, los datos del plantel y "Cerrar" de 44px', () => {
     const html = sheet('PADEL', 8, 'ROTAN')
+    expect(html).toMatch(/^<dialog[^>]*class="hoja"/)
     expect(html).toContain('role="dialog"')
     expect(html).toContain('aria-modal="true"')
     expect(html).toMatch(/aria-labelledby="[^"]+"/)
+    expect(html).toContain('data-deporte="PADEL"')
     expect(html).toContain('Reglas de Pádel')
-    expect(html).toContain('Parejas que rotan · 8 jugadores')
-    expect(html).toMatch(/<button[^>]*aria-label="Cerrar"/)
+    expect(html).toContain('>Parejas que rotan<')
+    expect(html).toContain('>8 jugadores<')
+    expect(html).not.toContain(' · ')
+    const cerrar = /<button[^>]*aria-label="Cerrar"[^>]*>/.exec(html)?.[0] ?? ''
+    expect(cerrar).toContain('min-h-[44px]')
+  })
+
+  it('"Listo" queda abajo de todo, fijo, al alcance del pulgar', () => {
+    const html = sheet('PADEL', 8, 'ROTAN')
+    const barra = /<div[^>]*class="([^"]*)"[^>]*>(?:(?!<div).)*<button[^>]*>Listo<\/button>/.exec(html)?.[1] ?? ''
+    expect(barra.split(' ')).toEqual(expect.arrayContaining(['sticky', 'bottom-0']))
   })
 
   it('Pádel que rotan: los dos steppers del partido, Masters y el reglamento vivo', () => {
@@ -201,8 +216,8 @@ describe('PersonalizarReglas', () => {
     expect(html.match(/data-stepper="(setsToWin|gamesPerSet)"/g)).toHaveLength(2)
     expect(html).toContain('Masters al final')
     expect(html).toMatch(/role="switch"[^>]*aria-checked="true"|aria-checked="true"[^>]*role="switch"/)
-    expect(html).toContain('Así queda:')
-    expect(html).toContain('Partidos a 1 set de 4 games.')
+    expect(html).toContain('Así queda')
+    expect(html).toContain('Partidos a 1 set de 4 games, con ventaja de 2 y tie-break en 4-4.')
     expect(html).toContain('Volver a las reglas de Pádel')
   })
 
@@ -228,6 +243,16 @@ describe('PersonalizarReglas', () => {
     expect(html).toContain('La temporada')
   })
 
+  it('Bowling: sin partidos, así que no hay "El partido", "Cómo se arma" ni "Partidos por fecha"', () => {
+    const html = sheet('BOWLING', 6, 'INDIVIDUAL')
+    expect(html).toContain('Reglas de Bowling')
+    expect(html).not.toContain('El partido')
+    expect(html).not.toContain('Cómo se arma')
+    expect(html).not.toContain('data-stepper="maxMatches"')
+    expect(html).toContain('Puntos por puesto')
+    expect(html).toContain('Cada uno carga su total de pinos.')
+  })
+
   it('Cómo se arma: tres botones /rapido en un grupo con título; Automático viene elegido', () => {
     const html = sheet('PADEL', 8, 'ROTAN')
     expect(html).toMatch(/role="group"[^>]*aria-labelledby="[^"]+"/)
@@ -247,11 +272,13 @@ describe('PersonalizarReglas', () => {
     expect(pressed(html)).toContain('Grupos + llave')
   })
 
-  it('Puntos por posición: un mosaico por puesto y el primero elegido', () => {
+  it('Puntos por puesto: un mosaico por puesto y el primero elegido', () => {
     const html = sheet('PADEL', 8, 'ROTAN')
+    expect(html).toContain('Puntos por puesto')
     expect(html.match(/data-tile="\d+"/g)).toHaveLength(4)
     expect(html).toContain('grid grid-cols-4 gap-2')
-    expect(pressed(html).some((text) => text.startsWith('10') && text.endsWith('1°'))).toBe(true)
+    // El puesto arriba y los puntos abajo, como los casilleros de Reglas.
+    expect(pressed(html)).toContain('1°10')
   })
 
   it('cada mosaico se anuncia con su puesto y su valor, "1 punto" en singular', () => {
@@ -319,6 +346,47 @@ describe('PersonalizarReglas', () => {
   })
 })
 
+describe('el set real en Personalizar reglas (S6)', () => {
+  const switchVentaja = (html: string) =>
+    /<button[^>]*role="switch"[^>]*aria-checked="(true|false)"[^>]*aria-labelledby="([^"]+)"[^>]*>/g
+
+  it('pádel y tenis tienen el switch "Ventaja de 2 y tie-break", prendido al nacer', () => {
+    for (const [kind, modality] of [['PADEL', 'ROTAN'], ['TENIS', 'INDIVIDUAL']] as const) {
+      const html = sheet(kind, 8, modality)
+      expect(html).toContain('Ventaja de 2 y tie-break')
+      const id = /<p id="([^"]+)"[^>]*>Ventaja de 2 y tie-break<\/p>/.exec(html)?.[1]
+      expect(id).toBeDefined()
+      const sw = [...html.matchAll(switchVentaja(html))].find((m) => m[2] === id)
+      expect(sw?.[1]).toBe('true')
+    }
+    expect(sheet('TENIS', 8, 'INDIVIDUAL')).toContain('7-5; en 6-6, tie-break y 7-6.')
+  })
+
+  it('los demás deportes de sets no lo tienen: ping pong, fútbol tenis, pool, beer pong', () => {
+    for (const [kind, modality] of [['PING_PONG', 'INDIVIDUAL'], ['FUTBOL_TENIS', 'INDIVIDUAL'], ['POOL', 'INDIVIDUAL'], ['BEER_PONG', 'FIJAS']] as const) {
+      expect(sheet(kind, 8, modality)).not.toContain('Ventaja de 2 y tie-break')
+    }
+  })
+
+  it('el armado de una fecha (BloquePartido sin el switch) no lo ofrece: la fecha sólo cambia sets y games', () => {
+    const html = renderToStaticMarkup(
+      createElement(BloquePartido, { kind: 'PADEL', format: PADEL.config.matchFormat, disabled: false, onChange: () => {} }),
+    )
+    expect(html).not.toContain('Ventaja de 2 y tie-break')
+  })
+
+  it('apagarlo vuelve a la regla de antes, y prenderlo a la real', () => {
+    const apagado = withVentaja(PADEL.config.matchFormat, false)
+    expect(apagado).toEqual({ ...PADEL.config.matchFormat, ventaja: false })
+    expect(setError({ gamesA: 4, gamesB: 3 }, apagado, false)).toBeNull()
+    const prendido = withVentaja(apagado, true)
+    expect(setError({ gamesA: 5, gamesB: 4 }, prendido, false)).toBeNull()
+    expect(rulesHints('PADEL', { ...PADEL, config: { ...PADEL.config, matchFormat: apagado } }, 2).gamesPerSet).toBe(
+      'Con tie-break: el set termina en 4 justo.',
+    )
+  })
+})
+
 describe('BloquePartido', () => {
   const render = (kind: string, format: SeasonConfig['matchFormat'], disabled = false) =>
     renderToStaticMarkup(createElement(BloquePartido, { kind, format, disabled, onChange: () => {} }))
@@ -339,5 +407,71 @@ describe('BloquePartido', () => {
   it('disabled traba los steppers', () => {
     expect(render('PADEL', PADEL.config.matchFormat, true)).toContain('<fieldset disabled=""')
     expect(render('PADEL', PADEL.config.matchFormat)).not.toContain('<fieldset disabled=""')
+  })
+})
+
+describe('los puntos por equipos (equipos.md)', () => {
+  const FUTBOL = rulesOf('FUTBOL', 10, 'INDIVIDUAL')
+
+  it('ganar, empatar y perder: un stepper cada uno, en 3, 1 y 0', () => {
+    const html = sheet('FUTBOL', 10, 'INDIVIDUAL')
+    expect(stepperRows(html)).toEqual(
+      expect.arrayContaining(['data-stepper="teamWin"', 'data-stepper="teamDraw"', 'data-stepper="teamLoss"']),
+    )
+    for (const [key, value] of [['teamWin', 3], ['teamDraw', 1], ['teamLoss', 0]] as const) {
+      expect(html).toMatch(new RegExp(`data-stepper="${key}"(?:(?!data-stepper).)*?>${value}<`))
+    }
+    expect(html).toContain('>Ganar<')
+    expect(html).toContain('>Empatar<')
+    expect(html).toContain('>Perder<')
+  })
+
+  it('sin lo que no aplica: ni partido, ni cómo se arma, ni puntos por puesto, ni partidos por fecha, ni Masters', () => {
+    const html = sheet('FUTBOL', 10, 'INDIVIDUAL')
+    expect(html).not.toContain('El partido')
+    expect(html).not.toContain('Cómo se arma')
+    expect(html).not.toContain('Puntos por puesto')
+    expect(html).not.toContain('data-stepper="maxMatches"')
+    expect(html).not.toContain('Masters al final')
+    expect(html).not.toContain('role="switch"')
+    expect(html).toContain('data-stepper="regularMatchdays"')
+    expect(html).toContain('Ganar da 3 puntos a cada jugador; empatar, 1. Los invitados juegan pero no suman.')
+  })
+
+  it('básquet no empata: no hay "Empatar"', () => {
+    const html = sheet('BASQUET', 10, 'INDIVIDUAL')
+    expect(html).toContain('data-stepper="teamWin"')
+    expect(html).toContain('data-stepper="teamLoss"')
+    expect(html).not.toContain('data-stepper="teamDraw"')
+    expect(html).not.toContain('>Empatar<')
+  })
+
+  it('empatar no puede pagar más que ganar: avisa y traba "Listo"', () => {
+    const rules = withTeamPoints(FUTBOL, { draw: 4 }, true)
+    expect(rules.config.teamPoints).toEqual({ win: 3, draw: 4, loss: 0 })
+    const error = 'Ganar tiene que pagar al menos lo que empatar, y empatar al menos lo que perder.'
+    expect(rulesErrors(rules, 1)).toContain(error)
+    const html = sheet('FUTBOL', 10, 'INDIVIDUAL', { rules })
+    expect(html).toContain(error)
+    expect(listoTag(html)).toContain('disabled')
+  })
+
+  it('sin empate, el empate escondido acompaña a ganar y perder y nunca traba', () => {
+    const BASQUET = rulesOf('BASQUET', 10, 'INDIVIDUAL')
+    const subido = withTeamPoints(BASQUET, { loss: 2 }, false)
+    expect(subido.config.teamPoints).toEqual({ win: 3, draw: 2, loss: 2 })
+    expect(rulesErrors(subido, 1)).toEqual([])
+    const bajado = withTeamPoints(BASQUET, { win: 0 }, false)
+    expect(bajado.config.teamPoints).toEqual({ win: 0, draw: 0, loss: 0 })
+    expect(rulesErrors(bajado, 1)).toEqual([])
+  })
+
+  it('las reglas de la ficha no tienen errores, y la temporada no habla de individual', () => {
+    expect(rulesErrors(FUTBOL, 1)).toEqual([])
+    expect(rulesHints('FUTBOL', FUTBOL, 1).regularMatchdays).toBe('Sin Masters.')
+  })
+
+  it('pádel no tiene los steppers de equipos', () => {
+    expect(sheet('PADEL', 8, 'ROTAN')).not.toContain('data-stepper="team')
   })
 })

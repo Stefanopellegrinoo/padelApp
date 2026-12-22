@@ -75,6 +75,19 @@ const escena = vi.hoisted(() => ({
   // Historia cerrada por número de fecha (`closedHistory`): vacía salvo en los tests de defensores.
   histories: {} as Record<number, unknown>,
   number: 1,
+  // Bowling (S4): quién vino y los pinos cargados de una fecha por ranking.
+  attendances: new Map<string, 'PLAYING' | 'ABSENT'>(),
+  scores: new Map<string, number>(),
+  playersCanScore: false,
+  // `matchdays.signup_cap` (convocatorias): `null` es a mano, con número es por link.
+  signupCap: null as number | null,
+  // El asiento de quien mira (`myEntryId`): `null` es nadie del plantel.
+  me: null as string | null,
+  // Fútbol por equipos (odd/tasks/equipos.md): los equipos armados y los goles.
+  teams: { A: [] as string[], B: [] as string[] },
+  teamScore: null as { A: number; B: number } | null,
+  playerGoals: new Map<string, number>(),
+  playerGoalsReads: 0,
 }))
 
 vi.mock('@/db/discipline', async (importOriginal) => {
@@ -177,6 +190,7 @@ vi.mock('@/db/read', async (importOriginal) => {
       allowsDraw: false,
       formato: escena.formato,
       matchFormat: null,
+      signupCap: escena.signupCap,
     }
   }
 
@@ -188,13 +202,24 @@ vi.mock('@/db/read', async (importOriginal) => {
       status: 'ACTIVE',
       regularMatchdays: 10,
       isAdmin: escena.isAdmin,
+      playersCanScore: escena.playersCanScore,
       inviteToken: 'token',
       disciplines: [discipline()],
     }),
     seasonMatchdaysOf: async () => [matchdaySummary()],
     entriesOf: async () => entries(),
-    attendancesOf: async () => new Map(),
+    attendancesOf: async () => escena.attendances,
+    matchdayScoresOf: async () => escena.scores,
+    seasonInviteToken: async () => 'tok',
+    // Quién mira: por default nadie del plantel, así ninguna fila sale marcada como "vos".
+    myEntryId: async () => escena.me,
     pairLocksOf: async () => [],
+    matchdayTeamsOf: async () => escena.teams,
+    matchdayTeamScoreOf: async () => escena.teamScore,
+    matchdayPlayerGoalsOf: async () => {
+      escena.playerGoalsReads++
+      return escena.playerGoals
+    },
     matchdayDetail: async () => ({
       matchday: matchdaySummary(),
       sides: escena.sides,
@@ -284,7 +309,8 @@ describe('la fecha GROUPS_KNOCKOUT en juego — fase y llave (REQ-D8-1, decisió
 
     const html = await render()
 
-    expect(html).toContain('Fase actual: Fase de grupos')
+    // La fase la dicen los títulos de sus secciones; "Fase actual: …" la repetía (S8d, T17).
+    expect(html).not.toContain('Fase actual')
     expect(html).toContain('Grupo 1')
     expect(html).toContain('Grupo 2')
     expect(html).not.toContain('>Cerrar fase<')
@@ -308,7 +334,7 @@ describe('la fecha GROUPS_KNOCKOUT en juego — fase y llave (REQ-D8-1, decisió
    * "Cerrar fecha" tiene que estar HABILITADO igual — el fix de
    * `remainingMatches` es lo que hace que esto no quede roto.
    */
-  it('con la final jugada: no ofrece "Cerrar fase", y "Cerrar fecha" no queda trabado por el tercer puesto sin jugar', async () => {
+  it('con la final jugada: no ofrece "Cerrar fase", y "Cerrar la fecha" no queda trabado por el tercer puesto sin jugar', async () => {
     escena.status = 'OPEN'
     escena.formato = { kind: 'GROUPS_KNOCKOUT', groups: 2, qualifiersPerGroup: 2 }
     escena.sides = ALL_SIDES
@@ -321,8 +347,11 @@ describe('la fecha GROUPS_KNOCKOUT en juego — fase y llave (REQ-D8-1, decisió
     const html = await render()
 
     expect(html).not.toContain('>Cerrar fase<')
-    expect(html).toContain('>Cerrar fecha<')
-    expect(html).not.toContain('faltan 1 partidos')
+    // El rediseño dice "Cerrar la fecha", como el prototipo, y la razón va arriba del botón.
+    const boton = /<button[^>]*>Cerrar la fecha<\/button>/.exec(html)?.[0] ?? ''
+    expect(boton).not.toBe('')
+    expect(boton).not.toContain('disabled')
+    expect(html).not.toContain('Falta 1 partido')
   })
 })
 
@@ -651,7 +680,7 @@ describe('la fecha GROUPS_KNOCKOUT cerrada — la llave no se pierde al cerrar (
 
     expect(html).toContain('Semifinal')
     expect(html).toContain('Final')
-    expect(html).not.toMatch(/Ronda \d+ de/)
+    expect(html).not.toMatch(/>Ronda \d+</)
   })
 
   it('el PG de la tabla cuenta sólo los partidos de grupo — la misma tabla que decidió los puntos (standingsFromBracket, D1)', async () => {
@@ -693,7 +722,7 @@ describe('la fecha GROUPS_KNOCKOUT cerrada — la llave no se pierde al cerrar (
 })
 
 describe('no-regresión — una fecha ROUND_ROBIN sigue viendo exactamente lo de siempre (REQ-D7-1)', () => {
-  it('sin "Fase actual", con el acordeón de Rondas de siempre', async () => {
+  it('sin "Fase actual", con las Rondas de siempre', async () => {
     escena.status = 'OPEN'
     escena.formato = { kind: 'ROUND_ROBIN' }
     escena.sides = [1, 2, 3, 4].map(side)
@@ -708,7 +737,7 @@ describe('no-regresión — una fecha ROUND_ROBIN sigue viendo exactamente lo de
 
     expect(html).not.toContain('Fase actual:')
     expect(html).not.toContain('>Cerrar fase<')
-    expect(html).toContain('Ronda 1 de')
+    expect(html).toContain('>Ronda 1<')
   })
 })
 
@@ -1032,7 +1061,7 @@ describe('el armado en DRAFT — Automático antes de sortear (§7, hallazgo de 
 
     const btnAutomatico = /<button[^>]*>Automático/.exec(html)?.[0] ?? ''
     expect(btnAutomatico).toContain('aria-checked="true"')
-    expect(html).toContain('→ 4 grupos + llave (vienen 12)')
+    expect(html).toContain('4 grupos + llave (vienen 12)')
     expect(html).toContain('20 partidos')
     expect(html).not.toContain('66 partidos')
     expect(html).toContain('Cómo quedan los grupos')
@@ -1053,8 +1082,12 @@ describe('la tarjeta del partido: con más de un set cuenta SETS, con uno solo l
   }
   /** El puntaje que la tarjeta dibuja al lado del nombre, sólo en la parte de partidos (antes de la tabla). */
   function scoreOf(html: string, name: string): string | undefined {
+    return scoresOf(html, name)[0]
+  }
+  /** Todos los puntajes de un lado, tarjeta por tarjeta, en el orden de la pantalla. */
+  function scoresOf(html: string, name: string): string[] {
     const partidos = html.slice(0, html.indexOf('Tabla de la fecha'))
-    return new RegExp(`${name}</span><span[^>]*>(\\d+|–)</span>`).exec(partidos)?.[1]
+    return [...partidos.matchAll(new RegExp(`${name}</span><span[^>]*>(\\d+|–)</span>`, 'g'))].map((m) => m[1]!)
   }
 
   it('ping pong 11-0, 9-11, 9-11 dice 1 a 2 (no 29 a 22) y un set de pádel 4-2 sigue diciendo 4 a 2', async () => {
@@ -1072,13 +1105,13 @@ describe('la tarjeta del partido: con más de un set cuenta SETS, con uno solo l
 
     const html = (await render()).replaceAll('<!-- -->', '')
 
-    // La ronda 1, completa, queda en su fila resumen.
-    expect(html).toContain('Jugador 1 1–2 Jugador 2')
-    expect(html).toContain('Jugador 3 4–2 Jugador 4')
-    expect(html).not.toContain('29–22')
-    // La ronda 2 está abierta: la tarjeta.
-    expect(scoreOf(html, 'Jugador 1')).toBe('2')
-    expect(scoreOf(html, 'Jugador 3')).toBe('1')
+    // La ronda 1, completa, ya no se pliega en una fila resumen (S8e: un partido
+    // terminado puede hacer falta corregirlo): sus tarjetas se ven como las de la 2.
+    expect(scoresOf(html, 'Jugador 1')).toEqual(['1', '2'])
+    expect(scoresOf(html, 'Jugador 2')).toEqual(['2'])
+    expect(scoresOf(html, 'Jugador 3')).toEqual(['4', '1'])
+    expect(scoresOf(html, 'Jugador 4')).toEqual(['2'])
+    expect(html).not.toContain('>29<')
   })
 
   it('en la llave también: sets ganados con más de un set, games con uno', async () => {
@@ -1214,12 +1247,15 @@ describe('con parejas fijas no hay pareja "Defensora" (R17)', () => {
 
   it('control: con parejas que rotan, la fecha abierta marca a la campeona anterior como defensora', async () => {
     fecha2('OPEN', false)
-    expect(await render('2')).toContain('· Defensora')
+    const html = await render('2')
+    // "Defensora" es su propia marca al lado del nombre, sin "·" (el prototipo no lo usa).
+    expect(html).toMatch(/>Defensora<\/span>/)
+    expect(html).not.toContain('·')
   })
 
   it('parejas fijas: la fecha abierta tampoco marca a la campeona anterior como defensora', async () => {
     fecha2('OPEN', true)
-    expect(await render('2')).not.toContain('· Defensora')
+    expect(await render('2')).not.toContain('Defensora')
   })
 })
 
@@ -1257,5 +1293,565 @@ describe('la fecha GROUPS_KNOCKOUT cerrada — sin pie de desempate de la tabla 
     const html = await render()
 
     expect(html).not.toMatch(/quedó \d+° por/)
+  })
+})
+
+describe('S8e — quién toca un partido y qué abre', () => {
+  function fechaAbierta(isAdmin: boolean) {
+    escena.status = 'OPEN'
+    escena.isAdmin = isAdmin
+    escena.pairSize = 1
+    escena.formato = { kind: 'ROUND_ROBIN' }
+    escena.sides = [1, 2, 3, 4].map(side)
+    escena.matches = [playedMatch('GRUPO', 1, 1, 1, 2), unplayedMatch('GRUPO', 1, 1, 3, 4)]
+  }
+
+  afterEach(() => {
+    escena.isAdmin = true
+  })
+
+  it('quien organiza: el partido sin cargar abre la carga y el cargado se corrige, los dos con su nombre', async () => {
+    fechaAbierta(true)
+    const html = await render()
+    expect(html).toContain('aria-label="Cargar Jugador 3 contra Jugador 4"')
+    expect(html).toContain('aria-label="Corregir Jugador 1 3, Jugador 2 1"')
+    expect(html).not.toContain('Cargar resultado')
+  })
+
+  it('un jugador sin permiso de carga ve los partidos, pero no son botones', async () => {
+    fechaAbierta(false)
+    const html = await render()
+    expect(html).not.toContain('aria-label="Cargar')
+    expect(html).not.toContain('aria-label="Corregir')
+    expect(html).toContain('Jugador 3')
+  })
+
+  it('la fecha cerrada no se carga más, ni para quien organiza', async () => {
+    fechaAbierta(true)
+    escena.status = 'CLOSED'
+    escena.matches = [playedMatch('GRUPO', 1, 1, 1, 2), playedMatch('GRUPO', 1, 1, 3, 4)]
+    const html = await render()
+    expect(html).not.toContain('aria-label="Corregir')
+  })
+
+  it('el encabezado vuelve a Fechas y dice cuántos partidos hay cargados', async () => {
+    fechaAbierta(true)
+    const html = (await render()).replaceAll('<!-- -->', '')
+    expect(html).toMatch(/<a[^>]*href="\/torneo\/s1\/fifa\/fechas"[^>]*>.*Fechas<\/a>/)
+    expect(html).toContain('1 de 2')
+    expect(html).toContain('Falta 1 partido')
+  })
+})
+
+describe('una fecha por ranking (bowling, S4)', () => {
+  // Vinieron los tres primeros; del 4 al 8 avisaron que no.
+  const tresPresentes = () =>
+    new Map<string, 'PLAYING' | 'ABSENT'>([
+      ['e1', 'PLAYING'],
+      ['e2', 'PLAYING'],
+      ['e3', 'PLAYING'],
+      ...[4, 5, 6, 7, 8].map((n) => [`e${n}`, 'ABSENT'] as [string, 'ABSENT']),
+    ])
+
+  afterEach(() => {
+    escena.formato = { kind: 'ROUND_ROBIN' }
+    escena.status = 'OPEN'
+    escena.isAdmin = true
+    escena.playersCanScore = false
+    escena.attendances = new Map()
+    escena.scores = new Map()
+    escena.frozenPoints = new Map()
+    escena.sides = []
+    escena.matches = []
+  })
+
+  it('en armado: quién viene y "Abrir la fecha", sin sorteo ni formato', async () => {
+    escena.formato = { kind: 'RANKING' }
+    escena.status = 'DRAFT'
+    escena.attendances = tresPresentes()
+    const html = await render()
+    expect(html).toContain('Quién viene')
+    expect(html).toMatch(/<button[^>]*>Abrir la fecha<\/button>/)
+    expect(html).not.toContain('Formato de la fecha')
+    expect(html).not.toContain('Generar')
+    expect(html).not.toContain('Confirmar fecha')
+    expect(html).toContain('>3<')
+  })
+
+  it('en juego: una fila de pinos por presente, el ranking con el puesto compartido y "Falta 1 jugador"', async () => {
+    escena.formato = { kind: 'RANKING' }
+    escena.attendances = tresPresentes()
+    escena.scores = new Map([
+      ['e1', 180],
+      ['e2', 180],
+    ])
+    const html = await render()
+    for (const n of [1, 2, 3]) expect(html).toContain(`aria-label="Pinos de Jugador ${n}"`)
+    expect(html).not.toContain('aria-label="Pinos de Jugador 4"')
+    expect(html).toMatch(/value="180"/)
+    // Los dos de 180 son 1°, y el que no cargó no tiene puesto.
+    expect(html.match(/font-cond text-\[24px\]">1</g)).toHaveLength(2)
+    expect(html).toContain('Falta 1 jugador')
+    const cerrar = /<button[^>]*>Cerrar la fecha<\/button>/.exec(html)?.[0] ?? ''
+    expect(cerrar).toContain('disabled')
+    expect(html).toContain('jugadores con pinos')
+    expect(html).not.toContain('partidos cargados')
+    expect(html).not.toContain('Ronda 1')
+  })
+
+  it('con todos cargados se puede cerrar', async () => {
+    escena.formato = { kind: 'RANKING' }
+    escena.attendances = tresPresentes()
+    escena.scores = new Map([
+      ['e1', 180],
+      ['e2', 150],
+      ['e3', 99],
+    ])
+    const html = await render()
+    expect(html).toContain('Todos cargaron sus pinos')
+    const cerrar = /<button[^>]*>Cerrar la fecha<\/button>/.exec(html)?.[0] ?? ''
+    expect(cerrar).not.toContain('disabled')
+  })
+
+  it('quien no organiza ni puede cargar ve el ranking, sin campos', async () => {
+    escena.formato = { kind: 'RANKING' }
+    escena.isAdmin = false
+    escena.attendances = tresPresentes()
+    escena.scores = new Map([['e1', 120]])
+    const html = await render()
+    expect(html).not.toContain('Pinos de Jugador')
+    expect(html).toContain('Tabla de la fecha')
+    expect(html).not.toContain('Cerrar la fecha')
+  })
+
+  it('con "los jugadores cargan" prendido, un jugador ve los campos', async () => {
+    escena.formato = { kind: 'RANKING' }
+    escena.isAdmin = false
+    escena.playersCanScore = true
+    escena.attendances = tresPresentes()
+    const html = await render()
+    expect(html).toContain('aria-label="Pinos de Jugador 1"')
+  })
+
+  it('cerrada: los puntos congelados en la tabla, y sin campos', async () => {
+    escena.formato = { kind: 'RANKING' }
+    escena.status = 'CLOSED'
+    escena.attendances = tresPresentes()
+    escena.scores = new Map([
+      ['e1', 180],
+      ['e2', 180],
+      ['e3', 99],
+    ])
+    escena.frozenPoints = new Map([
+      ['e1', { position: 1, points: 10 }],
+      ['e2', { position: 1, points: 10 }],
+      ['e3', { position: 3, points: 5 }],
+    ])
+    const html = await render()
+    expect(html).not.toContain('Pinos de Jugador')
+    expect(html.match(/font-cond text-right text-\[26px\]">10</g)).toHaveLength(2)
+    expect(html).toContain('font-cond text-right text-[26px]">5<')
+    expect(html).toContain('Reabrir fecha')
+  })
+})
+
+describe('el armado de una fecha por link (convocatorias)', () => {
+  // Se anotó el 1, el 2 se bajó, y del 3 al 8 nadie tocó nada.
+  const unoAnotado = () =>
+    new Map<string, 'PLAYING' | 'ABSENT'>([
+      ['e1', 'PLAYING'],
+      ['e2', 'ABSENT'],
+    ])
+  const quienViene = (html: string) => /Quién viene<\/h2><span[^>]*>(\d+)\/(\d+)</.exec(html)?.slice(1, 3)
+
+  afterEach(() => {
+    escena.formato = { kind: 'ROUND_ROBIN' }
+    escena.status = 'OPEN'
+    escena.isAdmin = true
+    escena.attendances = new Map()
+    escena.signupCap = null
+  })
+
+  it('partidos: sin fila es "no viene", y la tarjeta "Anotados" va arriba de "Quién viene"', async () => {
+    escena.status = 'DRAFT'
+    escena.signupCap = 10
+    escena.attendances = unoAnotado()
+    const html = (await render()).replaceAll('<!-- -->', '')
+    expect(quienViene(html)).toEqual(['1', '8'])
+    expect(html).toContain('Anotados')
+    expect(html).toContain('1 de 10')
+    expect(html).toContain('Compartir link para anotarse')
+    expect(html.indexOf('Anotados')).toBeLessThan(html.indexOf('Quién viene'))
+  })
+
+  it('bowling: la misma tarjeta y la misma cuenta', async () => {
+    escena.formato = { kind: 'RANKING' }
+    escena.status = 'DRAFT'
+    escena.signupCap = 4
+    escena.attendances = unoAnotado()
+    const html = (await render()).replaceAll('<!-- -->', '')
+    expect(quienViene(html)).toEqual(['1', '8'])
+    expect(html).toContain('1 de 4')
+    expect(html.indexOf('Anotados')).toBeLessThan(html.indexOf('Quién viene'))
+  })
+
+  it('no-regresión: a mano, sin fila sigue siendo "viene" y no hay tarjeta', async () => {
+    escena.status = 'DRAFT'
+    escena.attendances = unoAnotado()
+    const html = (await render()).replaceAll('<!-- -->', '')
+    expect(quienViene(html)).toEqual(['7', '8'])
+    expect(html).not.toContain('Anotados')
+    expect(html).not.toContain('Compartir link para anotarse')
+  })
+
+  it('no-regresión: bowling a mano tampoco tiene tarjeta', async () => {
+    escena.formato = { kind: 'RANKING' }
+    escena.status = 'DRAFT'
+    escena.attendances = unoAnotado()
+    const html = (await render()).replaceAll('<!-- -->', '')
+    expect(quienViene(html)).toEqual(['7', '8'])
+    expect(html).not.toContain('Anotados')
+  })
+})
+
+describe('el jugador en una fecha por link (convocatorias)', () => {
+  const anotados = () =>
+    new Map<string, 'PLAYING' | 'ABSENT'>([
+      ['e1', 'PLAYING'],
+      ['e2', 'ABSENT'],
+      ['e3', 'PLAYING'],
+    ])
+
+  afterEach(() => {
+    escena.formato = { kind: 'ROUND_ROBIN' }
+    escena.status = 'OPEN'
+    escena.isAdmin = true
+    escena.attendances = new Map()
+    escena.signupCap = null
+    escena.me = null
+  })
+
+  function jugador(me: string | null) {
+    escena.isAdmin = false
+    escena.status = 'DRAFT'
+    escena.signupCap = 10
+    escena.attendances = anotados()
+    escena.me = me
+  }
+
+  it('sin anotarse: "Anotándose", los anotados con el cupo, sus nombres y "Me anoto"', async () => {
+    jugador('e2')
+    const html = (await render()).replaceAll('<!-- -->', '')
+    expect(html).toContain('Anotándose')
+    expect(html).not.toContain('Armando, sólo vos la ves')
+    expect(html).not.toContain('Se está armando')
+    expect(html).toContain('2 de 10')
+    expect(html).toContain('Jugador 1')
+    expect(html).toContain('Jugador 3')
+    expect(html).not.toContain('Jugador 2')
+    expect(html).toMatch(/<button[^>]*>Me anoto<\/button>/)
+  })
+
+  it('anotado: "Me bajo"', async () => {
+    jugador('e1')
+    const html = (await render()).replaceAll('<!-- -->', '')
+    expect(html).toMatch(/<button[^>]*>Me bajo<\/button>/)
+    expect(html).not.toContain('Me anoto')
+  })
+
+  it('con un asiento que no juega este deporte: la línea y sin botón', async () => {
+    jugador('e-otro')
+    const html = (await render()).replaceAll('<!-- -->', '')
+    expect(html).toContain('No jugás este deporte en este torneo.')
+    expect(html).not.toContain('<button')
+  })
+
+  it('bowling: la misma tarjeta', async () => {
+    jugador('e2')
+    escena.formato = { kind: 'RANKING' }
+    const html = (await render()).replaceAll('<!-- -->', '')
+    expect(html).toContain('2 de 10')
+    expect(html).toMatch(/<button[^>]*>Me anoto<\/button>/)
+  })
+
+  it('el admin también ve "Anotándose" en una fecha por link', async () => {
+    escena.status = 'DRAFT'
+    escena.signupCap = 10
+    const html = (await render()).replaceAll('<!-- -->', '')
+    expect(html).toContain('Anotándose')
+    expect(html).not.toContain('Armando, sólo vos la ves')
+  })
+
+  it('no-regresión: a mano, el jugador ve lo de siempre y el kicker de siempre', async () => {
+    jugador('e2')
+    escena.signupCap = null
+    const html = (await render()).replaceAll('<!-- -->', '')
+    expect(html).toContain('Armando, sólo vos la ves')
+    expect(html).toContain('Se está armando. Todavía no hay')
+    expect(html).not.toContain('Anotados')
+    expect(html).not.toContain('Me anoto')
+  })
+})
+
+describe('una fecha por equipos (odd/tasks/equipos.md)', () => {
+  // Vienen del 1 al 4; del 5 al 8 avisaron que no.
+  const cuatro = () =>
+    new Map<string, 'PLAYING' | 'ABSENT'>([
+      ...[1, 2, 3, 4].map((n) => [`e${n}`, 'PLAYING'] as [string, 'PLAYING']),
+      ...[5, 6, 7, 8].map((n) => [`e${n}`, 'ABSENT'] as [string, 'ABSENT']),
+    ])
+  const armados = () => ({ A: ['e1', 'e4', 'g1'], B: ['e2', 'e3'] })
+  const columna = (html: string, team: 'A' | 'B') => {
+    const start = html.indexOf(`aria-label="Equipo ${team}"`)
+    return html.slice(start, html.indexOf('</section>', start))
+  }
+
+  function fecha(status: 'DRAFT' | 'OPEN' | 'CLOSED') {
+    escena.formato = { kind: 'TEAMS' }
+    escena.status = status
+    escena.attendances = cuatro()
+  }
+
+  afterEach(() => {
+    escena.formato = { kind: 'ROUND_ROBIN' }
+    escena.status = 'OPEN'
+    escena.isAdmin = true
+    escena.playersCanScore = false
+    escena.attendances = new Map()
+    escena.frozenPoints = new Map()
+    escena.signupCap = null
+    escena.me = null
+    escena.guestEntries = []
+    escena.teams = { A: [], B: [] }
+    escena.teamScore = null
+    escena.playerGoals = new Map()
+  })
+
+  describe('en armado, quien organiza', () => {
+    it('sin equipos: quién viene y "Armar equipos", sin sorteo ni formato', async () => {
+      fecha('DRAFT')
+      const html = (await render()).replaceAll('<!-- -->', '')
+      expect(html).toContain('Quién viene')
+      expect(html).toMatch(/<button[^>]*>Armar equipos<\/button>/)
+      expect(html).not.toContain('Volver a armar')
+      expect(html).not.toContain('Formato de la fecha')
+      expect(html).not.toContain('Generar')
+      expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Abrir la fecha<\/button>/)
+    })
+
+    it('con equipos: "Volver a armar" y las dos columnas, el invitado marcado', async () => {
+      fecha('DRAFT')
+      escena.teams = armados()
+      escena.guestEntries = [{ id: 'g1', displayName: 'Tío', seedPosition: 0 }]
+      const html = (await render()).replaceAll('<!-- -->', '')
+      expect(html).toMatch(/<button[^>]*>Volver a armar<\/button>/)
+      expect(columna(html, 'A')).toContain('Jugador 1')
+      expect(columna(html, 'A')).toContain('Jugador 4')
+      expect(columna(html, 'A')).toContain('Tío')
+      expect(columna(html, 'A')).toContain('invitado')
+      expect(columna(html, 'B')).toContain('Jugador 2')
+      expect(columna(html, 'B')).toContain('aria-label="Pasar a Jugador 3 al equipo A"')
+      expect(html).not.toContain('Cambió quién viene')
+    })
+
+    it('si alguien que viene quedó sin equipo, pide volver a armar', async () => {
+      fecha('DRAFT')
+      escena.teams = { A: ['e1', 'e4'], B: ['e2'] }
+      const html = await render()
+      expect(html).toContain('Cambió quién viene: volvé a armar los equipos.')
+    })
+
+    it('por link: la tarjeta "Anotados" arriba de "Quién viene"', async () => {
+      fecha('DRAFT')
+      escena.signupCap = 10
+      const html = (await render()).replaceAll('<!-- -->', '')
+      expect(html).toContain('4 de 10')
+      expect(html.indexOf('Anotados')).toBeLessThan(html.indexOf('Quién viene'))
+    })
+
+    it('por link: "Avisó que no va" es sólo de quien se bajó; el resto todavía no se anotó', async () => {
+      fecha('DRAFT')
+      escena.signupCap = 10
+      const quien = [...cuatro().keys()][0]!
+      escena.attendances = new Map([[quien, 'ABSENT']])
+      const html = await render()
+      expect(html.split('Avisó que no va')).toHaveLength(2)
+      expect(html).toContain('Todavía no se anotó')
+    })
+
+    it('a mano, quien no viene sigue diciendo "Avisó que no va"', async () => {
+      fecha('DRAFT')
+      const quien = [...cuatro().keys()][0]!
+      escena.attendances = new Map([[quien, 'ABSENT']])
+      const html = await render()
+      expect(html).toContain('Avisó que no va')
+      expect(html).not.toContain('Todavía no se anotó')
+    })
+  })
+
+  describe('en armado, un jugador', () => {
+    it('a mano: "Se está armando", sin los equipos ni sus botones', async () => {
+      fecha('DRAFT')
+      escena.isAdmin = false
+      escena.teams = armados()
+      const html = await render()
+      expect(html).toContain('Se está armando')
+      expect(html).not.toContain('Armar equipos')
+      expect(html).not.toContain('Volver a armar')
+    })
+
+    it('por link: la tarjeta para anotarse', async () => {
+      fecha('DRAFT')
+      escena.isAdmin = false
+      escena.signupCap = 10
+      escena.me = 'e5'
+      const html = (await render()).replaceAll('<!-- -->', '')
+      expect(html).toMatch(/<button[^>]*>Me anoto<\/button>/)
+    })
+  })
+
+  describe('en juego', () => {
+    it('quien organiza: los equipos, los goles y "Cerrar la fecha" apagado hasta el resultado', async () => {
+      fecha('OPEN')
+      escena.teams = armados()
+      const html = (await render()).replaceAll('<!-- -->', '')
+      expect(columna(html, 'A')).toContain('Jugador 1')
+      expect(columna(html, 'B')).toContain('Jugador 3')
+      expect(html).not.toContain('Pasar a')
+      expect(html).toContain('aria-label="Goles del equipo A"')
+      expect(html).toContain('aria-label="Goles del equipo B"')
+      expect(html).toContain('Falta el resultado')
+      expect(/<button[^>]*>Cerrar la fecha<\/button>/.exec(html)?.[0]).toContain('disabled')
+      expect(html).not.toContain('cargados')
+      expect(html).not.toContain('Ronda 1')
+    })
+
+    it('con el resultado cargado se puede cerrar, y los campos lo muestran', async () => {
+      fecha('OPEN')
+      escena.teams = armados()
+      escena.teamScore = { A: 5, B: 3 }
+      const html = (await render()).replaceAll('<!-- -->', '')
+      expect(html).toContain('Resultado cargado')
+      expect(/<button[^>]*>Cerrar la fecha<\/button>/.exec(html)?.[0]).not.toContain('disabled')
+      expect(html).toMatch(/aria-label="Goles del equipo A"[^>]*value="5"|value="5"[^>]*aria-label="Goles del equipo A"/)
+    })
+
+    it('un jugador sin "los jugadores cargan": ve los equipos, sin campos ni cerrar', async () => {
+      fecha('OPEN')
+      escena.isAdmin = false
+      escena.teams = armados()
+      const html = await render()
+      expect(columna(html, 'A')).toContain('Jugador 1')
+      expect(html).not.toContain('Goles del equipo')
+      expect(html).not.toContain('Cerrar la fecha')
+    })
+
+    it('con "los jugadores cargan" prendido, un jugador carga los goles', async () => {
+      fecha('OPEN')
+      escena.isAdmin = false
+      escena.playersCanScore = true
+      escena.teams = armados()
+      const html = await render()
+      expect(html).toContain('aria-label="Goles del equipo A"')
+      expect(html).not.toContain('Cerrar la fecha')
+    })
+  })
+
+  describe('goles por jugador (odd/tasks/goles-por-jugador.md)', () => {
+    function conGoles(status: 'OPEN' | 'CLOSED' = 'OPEN') {
+      fecha(status)
+      escena.teams = armados()
+      escena.guestEntries = [{ id: 'g1', displayName: 'Tío', seedPosition: 0 }]
+      escena.teamScore = { A: 5, B: 3 }
+      escena.playerGoals = new Map([['e1', 2], ['g1', 1]])
+    }
+    const plano = async () => (await render()).replaceAll('<!-- -->', '')
+
+    it('en juego con resultado: la tarjeta, y los goles al lado del nombre', async () => {
+      conGoles()
+      const html = await plano()
+      expect(html).toContain('¿Quién hizo los goles?')
+      expect(html).toContain('Guardar goles')
+      expect(html.indexOf('Guardar resultado')).toBeLessThan(html.indexOf('¿Quién hizo los goles?'))
+      expect(html).toContain('2 goles')
+      expect(html).toContain('invitado, 1 gol')
+    })
+
+    it('sin resultado guardado no hay tarjeta', async () => {
+      conGoles()
+      escena.teamScore = null
+      escena.playerGoals = new Map()
+      expect(await plano()).not.toContain('¿Quién hizo')
+    })
+
+    it('0 a 0: no hay goles que repartir, no hay tarjeta', async () => {
+      conGoles()
+      escena.teamScore = { A: 0, B: 0 }
+      escena.playerGoals = new Map()
+      const html = await plano()
+      expect(html).toContain('Guardar resultado')
+      expect(html).not.toContain('¿Quién hizo')
+    })
+
+    it('quien no puede cargar ve los goles, sin campos', async () => {
+      conGoles()
+      escena.isAdmin = false
+      const html = await plano()
+      expect(html).toContain('2 goles')
+      expect(html).not.toContain('¿Quién hizo')
+      expect(html).not.toContain('Guardar goles')
+    })
+
+    it('cerrada: los goles al lado del nombre, sin tarjeta', async () => {
+      conGoles('CLOSED')
+      const html = await plano()
+      expect(html).toContain('2 goles')
+      expect(html).not.toContain('¿Quién hizo')
+    })
+
+    it('una fecha de otro formato no lee goles', async () => {
+      escena.playerGoalsReads = 0
+      await render()
+      expect(escena.playerGoalsReads).toBe(0)
+    })
+  })
+
+  describe('cerrada', () => {
+    function cerrada(score: { A: number; B: number }, winners: string[], points: number) {
+      fecha('CLOSED')
+      escena.teams = armados()
+      escena.guestEntries = [{ id: 'g1', displayName: 'Tío', seedPosition: 0 }]
+      escena.teamScore = score
+      escena.frozenPoints = new Map(winners.map((entryId) => [entryId, { position: 1, points }]))
+    }
+
+    it('gana A: el resultado, "Ganó el equipo A" y los puntos de cada uno; el invitado sin puntos', async () => {
+      cerrada({ A: 5, B: 3 }, ['e1', 'e4'], 3)
+      const html = (await render()).replaceAll('<!-- -->', '')
+      expect(html).toContain('A 5 – 3 B')
+      expect(html).toContain('Ganó el equipo A')
+      expect(columna(html, 'A').match(/>3 pts</g)).toHaveLength(2)
+      expect(columna(html, 'B').match(/>0 pts</g)).toHaveLength(2)
+      expect(columna(html, 'A')).toContain('invitado')
+      expect(html).not.toContain('Goles del equipo')
+      expect(html).toContain('Reabrir fecha')
+    })
+
+    it('gana B', async () => {
+      cerrada({ A: 0, B: 2 }, ['e2', 'e3'], 3)
+      const html = (await render()).replaceAll('<!-- -->', '')
+      expect(html).toContain('A 0 – 2 B')
+      expect(html).toContain('Ganó el equipo B')
+      expect(columna(html, 'B').match(/>3 pts</g)).toHaveLength(2)
+    })
+
+    it('empate', async () => {
+      cerrada({ A: 1, B: 1 }, ['e1', 'e2', 'e3', 'e4'], 1)
+      const html = (await render()).replaceAll('<!-- -->', '')
+      expect(html).toContain('A 1 – 1 B')
+      expect(html).toContain('Empate')
+      expect(html).not.toContain('Ganó el equipo')
+      expect(html.match(/>1 pts</g)).toHaveLength(4)
+    })
   })
 })

@@ -131,8 +131,9 @@ describe('cambiarModalidad', () => {
 })
 
 describe('opcionesPrimeraFecha', () => {
-  const POR_NIVEL = { value: 'NIVEL', label: 'Por nivel', sub: 'las ordenás vos' }
-  const AL_AZAR = { value: 'SORTEO', label: 'Al azar', sub: 'sorteo' }
+  // En palabras de todos los días: quién decide el orden (S4, sin jerga).
+  const POR_NIVEL = { value: 'NIVEL', label: 'Por nivel', sub: 'vos los ordenás' }
+  const AL_AZAR = { value: 'SORTEO', label: 'Al azar', sub: 'sortea la app' }
 
   it('con una sola tarjeta no hay "igual que"', () => {
     expect(opcionesPrimeraFecha([card('PADEL', 'ROTAN')], 'PADEL')).toEqual([POR_NIVEL, AL_AZAR])
@@ -143,7 +144,7 @@ describe('opcionesPrimeraFecha', () => {
     expect(opcionesPrimeraFecha(cards, 'FIFA')).toEqual([
       POR_NIVEL,
       AL_AZAR,
-      { value: { igualQue: 'PADEL' }, label: 'Igual que Pádel', sub: null },
+      { value: { igualQue: 'PADEL' }, label: 'Igual que Pádel', sub: 'el mismo orden' },
     ])
     expect(opcionesPrimeraFecha(cards, 'PADEL').map((o) => o.label)).toEqual(['Por nivel', 'Al azar', 'Igual que FIFA'])
   })
@@ -508,5 +509,31 @@ describe('filaDestino', () => {
   it('el primero bajado más allá de la mitad del tercero queda tercero, y más abajo de todo, último', () => {
     expect(filaDestino(rows, 0, 150)).toBe(2)
     expect(filaDestino(rows, 0, 999)).toBe(3)
+  })
+})
+
+describe('fútbol y básquet por equipos (equipos.md)', () => {
+  const SQUAD = { names: ['Ana', 'Beto', 'Caro', 'Dani', 'Eli', 'Fer', 'Gabi', 'Hugo', 'Ines', 'Juan'], mySeat: 0 }
+
+  it('nombre, deporte, jugadores y Crear: sin subpasos, y se crea por equipos', () => {
+    const cards = elegirDeporte(elegirDeporte([], 'FUTBOL', 10), 'BASQUET', 10)
+    expect(cards.map((c) => [c.kind, c.modality, c.primeraFecha])).toEqual([
+      ['FUTBOL', 'INDIVIDUAL', 'SORTEO'],
+      ['BASQUET', 'INDIVIDUAL', 'SORTEO'],
+    ])
+    expect(subpasos(cards)).toEqual([])
+    expect(errorDeModalidades(cards, SQUAD.names)).toBeNull()
+    const [futbol, basquet] = crearPayload('Los martes', SQUAD, cards).disciplines
+    expect(futbol).toMatchObject({
+      kind: 'FUTBOL', pairSize: 1, fixedTeams: false, allowsDraw: true, hasMasters: false,
+      formatoDefault: { kind: 'TEAMS' }, shuffle: true,
+    })
+    expect(basquet).toMatchObject({ kind: 'BASQUET', allowsDraw: false, formatoDefault: { kind: 'TEAMS' } })
+  })
+
+  it('pádel sigue naciendo como siempre: parejas que rotan, por nivel, con Masters', () => {
+    const [padel] = crearPayload('Los martes', SQUAD, elegirDeporte([], 'PADEL', 10)).disciplines
+    expect(padel).toMatchObject({ kind: 'PADEL', pairSize: 2, hasMasters: true, formatoDefault: { kind: 'AUTO' } })
+    expect(subpasos(elegirDeporte([], 'PADEL', 10))).toEqual(['NIVEL'])
   })
 })

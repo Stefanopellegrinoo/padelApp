@@ -25,6 +25,10 @@ export interface SeatVM {
   name: string
   /** Sin fila de asistencia es `true`: el default es venir, y `seedAttendances` hace que la base opine lo mismo. */
   playing: boolean
+  /** Por link, sin fila de asistencia: todavía no se anotó ni avisó que no va. */
+  unanswered?: boolean
+  /** Es el asiento de quien mira: lleva la marca de "vos". */
+  vos?: boolean
 }
 
 /** Lo que un toque afirma: este asiento juega, o no. Nunca "dalo vuelta". */
@@ -191,10 +195,10 @@ export function matchFormatLabel(format: MatchFormat, unit: string): string {
   return formatsLabel([{ label: '', matchFormat: format, unit }])
 }
 
-/** "Fecha 3 · 1 set a 6 games", o null si la fecha se juega igual que el deporte hoy (§7). */
+/** "Fecha 3, 1 set a 6 games", o null si la fecha se juega igual que el deporte hoy (§7). */
 export function formatoNotice(number: number, effective: MatchFormat, discipline: MatchFormat, unit: string): string | null {
   const label = matchFormatLabel(effective, unit)
-  return label === matchFormatLabel(discipline, unit) ? null : `Fecha ${number} · ${label}`
+  return label === matchFormatLabel(discipline, unit) ? null : `Fecha ${number}, ${label}`
 }
 
 /** Lo que el sorteo tiene para repartir en esta fecha. */
@@ -234,12 +238,19 @@ export function drawRoom(
   looseGuests: readonly { partnerId: string | null }[],
   /** Los defensores YA filtrados por la repetición: `null` si la gastaron. */
   defenders: Duo | null,
+  /** Las parejas a mano: van trabadas antes del sorteo y no acompañan a nadie. */
+  handPairs: readonly HandPairSeats[] = [],
 ): DrawRoom {
-  const taken = partnersTakenBy(looseGuests)
+  const taken = new Set([...partnersTakenBy(looseGuests), ...handPairMembers(handPairs)])
   const playing = seats.filter((seat) => seat.playing)
   const isPlaying = new Set(playing.map((seat) => seat.entryId))
+  // Mismo criterio que el borde: una traba que toma a un defensor los disuelve.
   const defending = new Set(
-    defenders !== null && isPlaying.has(defenders.a) && isPlaying.has(defenders.b)
+    defenders !== null &&
+      isPlaying.has(defenders.a) &&
+      isPlaying.has(defenders.b) &&
+      !taken.has(defenders.a) &&
+      !taken.has(defenders.b)
       ? [defenders.a, defenders.b]
       : [],
   )
@@ -325,6 +336,41 @@ export function partnersTakenBy(
   )
 }
 
+/** Los dos asientos de una pareja armada a mano (dos del plantel trabados). */
+export interface HandPairSeats {
+  a: { entryId: string }
+  b: { entryId: string }
+}
+
+function handPairMembers(handPairs: readonly HandPairSeats[]): string[] {
+  return handPairs.flatMap((pair) => [pair.a.entryId, pair.b.entryId])
+}
+
+/**
+ * A quiénes se puede poner en una pareja a mano: los que vienen y no están
+ * trabados con nadie todavía, ni con un invitado ni en otra pareja a mano.
+ * Ofrecer a un trabado es ofrecer algo que rebota con "Alguien está fijado en
+ * dos parejas a la vez". Los defensores SÍ se ofrecen: la pareja a mano les
+ * gana y los disuelve (`resolveSettled`, core/pairing.ts).
+ */
+export function handPairOptions(
+  seats: readonly SeatVM[],
+  looseGuests: readonly { partnerId: string | null }[],
+  handPairs: readonly HandPairSeats[],
+): SeatVM[] {
+  const taken = new Set([...partnersTakenBy(looseGuests), ...handPairMembers(handPairs)])
+  return seats.filter((seat) => seat.playing && !taken.has(seat.entryId))
+}
+
+/**
+ * Alguien de la pareja a mano avisó que no va. El destilde no borra la traba,
+ * y `assertLocksArePlaying` rebotaría el sorteo: la pantalla lo dice antes.
+ */
+export function handPairAbsent(seats: readonly SeatVM[], pair: HandPairSeats): boolean {
+  const playing = new Set(seats.filter((seat) => seat.playing).map((seat) => seat.entryId))
+  return !playing.has(pair.a.entryId) || !playing.has(pair.b.entryId)
+}
+
 /** El vocabulario del armado: lo que `armadoWords` le devuelve a la pantalla. */
 export interface ArmadoWords {
   sides: string
@@ -392,8 +438,7 @@ export function armadoWords(
       ? {
           sides: 'jugadores',
           guestSection: 'Jugadores invitados',
-          guestNote:
-            'Juegan solos, como todos, y no suman puntos para el campeonato. Entran de a dos.',
+          guestNote: 'No suman puntos. Entran de a dos.',
           addGuest: '+ Agregar 2 invitados',
           guestPairNoun: 'los dos invitados',
           draw: 'Ordenar jugadores',
@@ -405,8 +450,7 @@ export function armadoWords(
       : {
           sides: 'parejas',
           guestSection: 'Parejas invitadas',
-          guestNote:
-            'Juegan juntos y no suman puntos para el campeonato: es un amistoso adentro de la fecha.',
+          guestNote: 'No suman puntos.',
           addGuest: '+ Agregar pareja invitada',
           guestPairNoun: 'la pareja invitada',
           draw: 'Generar parejas',

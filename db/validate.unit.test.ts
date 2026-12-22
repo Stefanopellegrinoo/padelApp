@@ -1,12 +1,12 @@
 import { describe, it, expect } from 'vitest'
-import { buildPairs, defaultConfig, pair, validateConfig, type MatchFormat } from '@/core'
+import { buildPairs, defaultConfig, drawIsLegal, pair, validateConfig, type MatchFormat } from '@/core'
 import { EdgeError } from './errors'
 import {
   assertValidConfig,
   setError,
   matchError,
   assertMatchdaySize,
-  assertLocksAndGuests,
+  assertLocksDisjoint,
   assertLocksArePlaying,
   assertSquadCoversLooseGuests,
   assertPointsCoverMatchday,
@@ -101,6 +101,52 @@ describe('setError — no tie-break, must win by two', () => {
 
   it.each([[4, 3], [6, 3], [5, 4]])('rejects %i-%i', (gamesA, gamesB) => {
     expect(setError({ gamesA, gamesB }, format, false)).not.toBeNull()
+  })
+})
+
+describe('setError — el set real: ventaja de 2 y tie-break en N-N (S6)', () => {
+  const aSeis: MatchFormat = { setsToWin: 1, gamesPerSet: 6, tieBreak: true, openScore: false, ventaja: true }
+
+  it.each([[6, 0], [6, 4], [7, 5], [7, 6], [0, 6], [4, 6], [5, 7], [6, 7]])('acepta %i-%i', (gamesA, gamesB) => {
+    expect(setError({ gamesA, gamesB }, aSeis, false)).toBeNull()
+  })
+
+  it('rechaza 6-5: a 6 con ventaja hay que ganar por 2', () => {
+    expect(setError({ gamesA: 6, gamesB: 5 }, aSeis, false)).toBe(
+      'En un set a 6 games con ventaja de 2 y tie-break, 6-5 no es un resultado posible.',
+    )
+  })
+
+  it.each([[7, 4], [8, 6], [8, 7], [5, 3], [7, 7]])('rechaza %i-%i', (gamesA, gamesB) => {
+    expect(setError({ gamesA, gamesB }, aSeis, false)).not.toBeNull()
+  })
+
+  it('con otro número de games la regla es la misma: a 4, 4-2, 5-3 y 5-4 sí; 4-3 no', () => {
+    const aCuatro: MatchFormat = { ...aSeis, gamesPerSet: 4 }
+    expect(setError({ gamesA: 4, gamesB: 2 }, aCuatro, false)).toBeNull()
+    expect(setError({ gamesA: 5, gamesB: 3 }, aCuatro, false)).toBeNull()
+    expect(setError({ gamesA: 5, gamesB: 4 }, aCuatro, false)).toBeNull()
+    expect(setError({ gamesA: 4, gamesB: 3 }, aCuatro, false)).not.toBeNull()
+  })
+
+  it('matchError cierra un partido a 2 sets con 7-5 7-6', () => {
+    const dosSets = { ...aSeis, setsToWin: 2 }
+    expect(matchError([{ gamesA: 7, gamesB: 5 }, { gamesA: 7, gamesB: 6 }], dosSets, false)).toBeNull()
+  })
+
+  it('un formato guardado SIN la clave sigue siendo el de antes: 4-3 vale y 5-3 no', () => {
+    const guardado = JSON.parse('{"setsToWin":1,"gamesPerSet":4,"tieBreak":true,"openScore":false}') as MatchFormat
+    expect(setError({ gamesA: 4, gamesB: 3 }, guardado, false)).toBeNull()
+    expect(setError({ gamesA: 5, gamesB: 3 }, guardado, false)).not.toBeNull()
+    expect(setError({ gamesA: 4, gamesB: 3 }, { ...guardado, ventaja: false }, false)).toBeNull()
+  })
+
+  it('ni con empates permitidos un 7-7 cierra un set a 6', () => {
+    expect(setError({ gamesA: 7, gamesB: 7 }, aSeis, true)).not.toBeNull()
+  })
+
+  it('con marcador abierto la ventaja no se lee', () => {
+    expect(setError({ gamesA: 3, gamesB: 1 }, { ...aSeis, openScore: true }, false)).toBeNull()
   })
 })
 
@@ -234,68 +280,20 @@ describe('assertMatchdaySize', () => {
   })
 })
 
-describe('assertLocksAndGuests', () => {
-  it('accepts a lone guest', () => {
-    const guests: GuestSeat[] = [{ entryId: 'g1', displayName: 'G1' }]
-    expect(() => assertLocksAndGuests(guests, [])).not.toThrow()
+describe('assertLocksDisjoint', () => {
+  it('accepts no locks', () => {
+    expect(() => assertLocksDisjoint([])).not.toThrow()
   })
 
-  it('accepts two guests locked to each other', () => {
-    const guests: GuestSeat[] = [
-      { entryId: 'g1', displayName: 'G1' },
-      { entryId: 'g2', displayName: 'G2' },
+  // Any two may be locked: a guest pair, a guest with a squad player, or two
+  // squad players paired by hand. What is not locked still goes to the draw.
+  it('accepts any disjoint locks: guest pair, guest with squad, squad with squad', () => {
+    const locks: PairLock[] = [
+      { a: 'g1', b: 'g2' },
+      { a: 'g3', b: 'player1' },
+      { a: 'player2', b: 'player3' },
     ]
-    const locks: PairLock[] = [{ a: 'g1', b: 'g2' }]
-    expect(() => assertLocksAndGuests(guests, locks)).not.toThrow()
-  })
-
-  it('accepts a guest locked with a squad player', () => {
-    const guests: GuestSeat[] = [{ entryId: 'g1', displayName: 'G1' }]
-    const locks: PairLock[] = [{ a: 'g1', b: 'player1' }]
-    expect(() => assertLocksAndGuests(guests, locks)).not.toThrow()
-  })
-
-  it('accepts a guest pair plus a lone guest', () => {
-    const guests: GuestSeat[] = [
-      { entryId: 'g1', displayName: 'G1' },
-      { entryId: 'g2', displayName: 'G2' },
-      { entryId: 'g3', displayName: 'G3' },
-    ]
-    const locks: PairLock[] = [{ a: 'g1', b: 'g2' }]
-    expect(() => assertLocksAndGuests(guests, locks)).not.toThrow()
-  })
-
-  // El caso canónico de "más de un invitado suelto": dos invitados en la fecha,
-  // uno con compañero elegido a mano y el otro librado al sorteo. Es lo que
-  // estrena el botón "+ Agregar invitado".
-  it('accepts two loose guests when one is locked to a squad player', () => {
-    const guests: GuestSeat[] = [
-      { entryId: 'g1', displayName: 'G1' },
-      { entryId: 'g2', displayName: 'G2' },
-    ]
-    const locks: PairLock[] = [{ a: 'g1', b: 'player1' }]
-    expect(() => assertLocksAndGuests(guests, locks)).not.toThrow()
-  })
-
-  // Las DOS opciones para cada invitado: elegirle compañero a mano, o tirarlo
-  // al sorteo. Que dos vayan al sorteo es válido y el sorteo los separa —
-  // `orderPool` los manda al fondo del pool y `buildPairs` empareja el fondo
-  // con la cabeza (`core/pairing.test.ts:186`). Cuántos entran es una cuenta de
-  // plantel, y la hace `assertSquadCoversLooseGuests`: acá no se cuenta nada.
-  it('accepts two guests left to the draw: counting them is not this function', () => {
-    const guests: GuestSeat[] = [
-      { entryId: 'g1', displayName: 'G1' },
-      { entryId: 'g2', displayName: 'G2' },
-    ]
-    expect(() => assertLocksAndGuests(guests, [])).not.toThrow()
-  })
-
-  it('rejects locking two squad players together', () => {
-    // This is the rule that protects the format: two squad players locked by
-    // hand would skip the no-repeat rule, the one thing the draw exists to
-    // enforce.
-    const locks: PairLock[] = [{ a: 'player1', b: 'player2' }]
-    expect(() => assertLocksAndGuests([], locks)).toThrow(/incluir a un invitado/)
+    expect(() => assertLocksDisjoint(locks)).not.toThrow()
   })
 
   it('rejects someone locked into two pairs', () => {
@@ -304,7 +302,7 @@ describe('assertLocksAndGuests', () => {
       { a: 'g1', b: 'player1' },
       { a: 'g1', b: 'player2' },
     ]
-    expect(() => assertLocksAndGuests(guests, locks)).toThrow(/fijado en dos parejas/)
+    expect(() => assertLocksDisjoint(locks)).toThrow(/fijado en dos parejas/)
   })
 })
 
@@ -356,6 +354,15 @@ describe('assertSquadCoversLooseGuests', () => {
     const guests = guestSeats(6)
     const present = [...players(2), ...guests.map((guest) => guest.entryId)]
     expect(() => assertSquadCoversLooseGuests(present, guests, [], null)).toThrow(EdgeError)
+  })
+
+  it('a hand pair that takes a defender frees the other defender for the guests', () => {
+    // p0 is locked by hand with p2, so the defenders p0-p1 dissolve
+    // (`resolveSettled`) and p1 goes to the draw, where g1 can take him.
+    const guests = guestSeats(1)
+    const present = [...players(3), 'g1']
+    const locks: PairLock[] = [{ a: 'p0', b: 'p2' }]
+    expect(() => assertSquadCoversLooseGuests(present, guests, locks, pair('p0', 'p1'))).not.toThrow()
   })
 
   it('accepts the same guests once the extras are locked into guest pairs', () => {
@@ -659,5 +666,53 @@ describe('W62 — un empate a mitad de camino no cierra el partido', () => {
   it('pero un set empatado en un formato a UN set sí cierra (REQ-D6-1)', () => {
     const oneSet: MatchFormat = { setsToWin: 1, gamesPerSet: 2, tieBreak: true, openScore: false }
     expect(matchError([{ gamesA: 2, gamesB: 2 }], oneSet, true)).toBeNull()
+  })
+})
+
+// La familia "resultado" (ajedrez, odd/tasks/mas-deportes.md S3): una partida es UN set 1-0, 0-1
+// o 0-0. Las tablas valen donde valen los empates: `drawIsLegal`, o sea en una fecha de todos
+// contra todos (fase GRUPO) y nunca en la llave.
+describe('setError / matchError con la familia resultado (ajedrez)', () => {
+  const PARTIDA: MatchFormat = { setsToWin: 1, gamesPerSet: 1, tieBreak: false, openScore: false, resultado: true }
+
+  it('acepta ganó uno y ganó el otro', () => {
+    expect(matchError([{ gamesA: 1, gamesB: 0 }], PARTIDA, true)).toBeNull()
+    expect(matchError([{ gamesA: 0, gamesB: 1 }], PARTIDA, true)).toBeNull()
+    expect(matchError([{ gamesA: 1, gamesB: 0 }], PARTIDA, false)).toBeNull()
+  })
+
+  it('las tablas se guardan en una fecha de todos contra todos, como un empate de FIFA', () => {
+    expect(matchError([{ gamesA: 0, gamesB: 0 }], PARTIDA, drawIsLegal('GRUPO', true))).toBeNull()
+  })
+
+  it('en la llave no hay tablas', () => {
+    expect(matchError([{ gamesA: 0, gamesB: 0 }], PARTIDA, drawIsLegal('SEMI', true))).toBe(
+      'Esta partida no puede quedar en tablas: tiene que haber un ganador.',
+    )
+  })
+
+  it('nada que no sea 1-0, 0-1 o tablas', () => {
+    for (const [gamesA, gamesB] of [[2, 0], [1, 1], [0, 2], [3, 1]] as const) {
+      expect(setError({ gamesA, gamesB }, PARTIDA, true)).toBe(
+        `Una partida se carga como 1-0, 0-1 o tablas: ${gamesA}-${gamesB} no es un resultado.`,
+      )
+    }
+    expect(setError({ gamesA: -1, gamesB: 0 }, PARTIDA, true)).toBe('Los games tienen que ser números enteros y no negativos.')
+  })
+
+  it('una partida es un solo resultado', () => {
+    expect(matchError([], PARTIDA, true)).toBe('Falta cargar el resultado de este partido.')
+    expect(matchError([{ gamesA: 1, gamesB: 0 }, { gamesA: 1, gamesB: 0 }], PARTIDA, true)).toBe(
+      'Una partida se carga con un solo resultado, no 2.',
+    )
+  })
+
+  it('sin la marca, el mismo set a 1 sigue con la regla de sets (los demás no se mueven)', () => {
+    const SET_A_UNO: MatchFormat = { setsToWin: 1, gamesPerSet: 1, tieBreak: true, openScore: false }
+    expect(matchError([{ gamesA: 1, gamesB: 0 }], SET_A_UNO, false)).toBeNull()
+    expect(setError({ gamesA: 0, gamesB: 0 }, SET_A_UNO, false)).toBe('Un set no puede terminar 0 a 0: en padel no hay empates.')
+    expect(setError({ gamesA: 2, gamesB: 0 }, SET_A_UNO, true)).toBe(
+      'En un set a 1 games con tie-break, 2-0 no es un resultado posible.',
+    )
   })
 })

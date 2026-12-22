@@ -524,6 +524,38 @@ export type Database = {
           },
         ]
       }
+      friend_invites: {
+        Row: {
+          created_at: string
+          player_id: string
+          token: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          player_id: string
+          token: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          player_id?: string
+          token?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "friend_invites_player_id_fkey"
+            columns: ["player_id"]
+            isOneToOne: true
+            referencedRelation: "players"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       friendships: {
         Row: {
           accepted_at: string | null
@@ -632,12 +664,149 @@ export type Database = {
           },
         ]
       }
+      matchday_player_goals: {
+        Row: {
+          entry_id: string
+          goals: number
+          matchday_id: string
+          season_id: string
+        }
+        Insert: {
+          entry_id: string
+          goals: number
+          matchday_id: string
+          season_id: string
+        }
+        Update: {
+          entry_id?: string
+          goals?: number
+          matchday_id?: string
+          season_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "matchday_player_goals_matchday_id_entry_id_season_id_fkey"
+            columns: ["matchday_id", "entry_id", "season_id"]
+            isOneToOne: false
+            referencedRelation: "matchday_team_members"
+            referencedColumns: ["matchday_id", "entry_id", "season_id"]
+          },
+        ]
+      }
+      matchday_scores: {
+        Row: {
+          entry_id: string
+          matchday_id: string
+          score: number
+          season_id: string
+          updated_at: string
+        }
+        Insert: {
+          entry_id: string
+          matchday_id: string
+          score: number
+          season_id: string
+          updated_at?: string
+        }
+        Update: {
+          entry_id?: string
+          matchday_id?: string
+          score?: number
+          season_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "matchday_scores_entry_id_season_id_fkey"
+            columns: ["entry_id", "season_id"]
+            isOneToOne: false
+            referencedRelation: "entries"
+            referencedColumns: ["id", "season_id"]
+          },
+          {
+            foreignKeyName: "matchday_scores_matchday_id_season_id_fkey"
+            columns: ["matchday_id", "season_id"]
+            isOneToOne: false
+            referencedRelation: "matchdays"
+            referencedColumns: ["id", "season_id"]
+          },
+        ]
+      }
+      matchday_team_members: {
+        Row: {
+          entry_id: string
+          matchday_id: string
+          season_id: string
+          team: string
+        }
+        Insert: {
+          entry_id: string
+          matchday_id: string
+          season_id: string
+          team: string
+        }
+        Update: {
+          entry_id?: string
+          matchday_id?: string
+          season_id?: string
+          team?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "matchday_team_members_entry_id_season_id_fkey"
+            columns: ["entry_id", "season_id"]
+            isOneToOne: false
+            referencedRelation: "entries"
+            referencedColumns: ["id", "season_id"]
+          },
+          {
+            foreignKeyName: "matchday_team_members_matchday_id_season_id_fkey"
+            columns: ["matchday_id", "season_id"]
+            isOneToOne: false
+            referencedRelation: "matchdays"
+            referencedColumns: ["id", "season_id"]
+          },
+        ]
+      }
+      matchday_team_scores: {
+        Row: {
+          goals: number
+          matchday_id: string
+          season_id: string
+          team: string
+          updated_at: string
+        }
+        Insert: {
+          goals: number
+          matchday_id: string
+          season_id: string
+          team: string
+          updated_at?: string
+        }
+        Update: {
+          goals?: number
+          matchday_id?: string
+          season_id?: string
+          team?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "matchday_team_scores_matchday_id_season_id_fkey"
+            columns: ["matchday_id", "season_id"]
+            isOneToOne: false
+            referencedRelation: "matchdays"
+            referencedColumns: ["id", "season_id"]
+          },
+        ]
+      }
       matchdays: {
         Row: {
           allows_draw: boolean
           closed_at: string | null
           discipline_id: string
           formato: Json
+          full_notified_at: string | null
           id: string
           kind: string
           match_format: Json | null
@@ -645,6 +814,7 @@ export type Database = {
           pair_size: number
           played_on: string | null
           season_id: string
+          signup_cap: number | null
           status: string
         }
         Insert: {
@@ -652,6 +822,7 @@ export type Database = {
           closed_at?: string | null
           discipline_id: string
           formato?: Json
+          full_notified_at?: string | null
           id?: string
           kind?: string
           match_format?: Json | null
@@ -659,6 +830,7 @@ export type Database = {
           pair_size?: number
           played_on?: string | null
           season_id: string
+          signup_cap?: number | null
           status?: string
         }
         Update: {
@@ -666,6 +838,7 @@ export type Database = {
           closed_at?: string | null
           discipline_id?: string
           formato?: Json
+          full_notified_at?: string | null
           id?: string
           kind?: string
           match_format?: Json | null
@@ -673,6 +846,7 @@ export type Database = {
           pair_size?: number
           played_on?: string | null
           season_id?: string
+          signup_cap?: number | null
           status?: string
         }
         Relationships: [
@@ -873,21 +1047,54 @@ export type Database = {
       players: {
         Row: {
           created_at: string
+          discoverable: boolean
           display_name: string
           id: string
           user_id: string | null
+          username: string | null
         }
         Insert: {
           created_at?: string
+          discoverable?: boolean
           display_name: string
           id?: string
           user_id?: string | null
+          username?: string | null
         }
         Update: {
           created_at?: string
+          discoverable?: boolean
           display_name?: string
           id?: string
           user_id?: string | null
+          username?: string | null
+        }
+        Relationships: []
+      }
+      push_subscriptions: {
+        Row: {
+          auth: string
+          created_at: string
+          endpoint: string
+          id: string
+          p256dh: string
+          user_id: string
+        }
+        Insert: {
+          auth: string
+          created_at?: string
+          endpoint: string
+          id?: string
+          p256dh: string
+          user_id?: string
+        }
+        Update: {
+          auth?: string
+          created_at?: string
+          endpoint?: string
+          id?: string
+          p256dh?: string
+          user_id?: string
         }
         Relationships: []
       }
@@ -992,6 +1199,7 @@ export type Database = {
       }
     }
     Functions: {
+      accept_friend_invite: { Args: { p_token: string }; Returns: string }
       add_squad_seat: {
         Args: {
           p_before?: string
@@ -1002,6 +1210,8 @@ export type Database = {
         Returns: string
       }
       cancel_matchday: { Args: { p_matchday: string }; Returns: undefined }
+      choose_my_username: { Args: { p_username: string }; Returns: string }
+      claim_creator_seat: { Args: { p_entry: string }; Returns: undefined }
       claim_seat: {
         Args: { p_entry: string; p_token: string }
         Returns: string
@@ -1027,6 +1237,15 @@ export type Database = {
         Args: { p_played_on: string; p_season: string }
         Returns: string
       }
+      delete_my_account: { Args: never; Returns: undefined }
+      friend_invite_preview: {
+        Args: { p_token: string }
+        Returns: {
+          display_name: string
+          inviter_id: string
+          relation: string
+        }[]
+      }
       is_casual_participant: { Args: { p_match: string }; Returns: boolean }
       is_participant: { Args: { p_season: string }; Returns: boolean }
       is_season_admin: { Args: { p_season: string }; Returns: boolean }
@@ -1034,17 +1253,56 @@ export type Database = {
       match_season: { Args: { p_match: string }; Returns: string }
       matchday_discipline: { Args: { p_matchday: string }; Returns: string }
       matchday_phase: { Args: { p_matchday: string }; Returns: string }
+      matchday_score_is_open: {
+        Args: { p_entry: string; p_matchday: string }
+        Returns: boolean
+      }
       matchday_season: { Args: { p_matchday: string }; Returns: string }
+      matchday_team_score_is_open: {
+        Args: { p_matchday: string }
+        Returns: boolean
+      }
+      matchday_teams_editable: {
+        Args: { p_matchday: string }
+        Returns: boolean
+      }
+      my_discoverable: { Args: never; Returns: boolean }
+      my_friend_invite: { Args: never; Returns: string }
       my_player_id: { Args: never; Returns: string }
+      my_username: { Args: never; Returns: string }
       open_matchday: { Args: { p_matchday: string }; Returns: undefined }
+      player_display_names: {
+        Args: { p_ids: string[] }
+        Returns: {
+          display_name: string
+          id: string
+        }[]
+      }
+      player_profile: {
+        Args: { p_player: string }
+        Returns: {
+          display_name: string
+          has_account: boolean
+          id: string
+          username: string
+        }[]
+      }
       players_can_score: { Args: { p_season: string }; Returns: boolean }
+      players_with_account: {
+        Args: { p_ids: string[] }
+        Returns: {
+          id: string
+        }[]
+      }
       promote_guest: {
         Args: { p_before?: string; p_entry: string }
         Returns: undefined
       }
       redraft_matchday: { Args: { p_matchday: string }; Returns: undefined }
+      regenerate_invite_token: { Args: { p_season: string }; Returns: string }
       remove_squad_seat: { Args: { p_entry: string }; Returns: undefined }
       reopen_matchday: { Args: { p_matchday: string }; Returns: undefined }
+      rotate_friend_invite: { Args: never; Returns: string }
       save_casual_match: {
         Args: {
           p_id: string
@@ -1060,6 +1318,18 @@ export type Database = {
         }
         Returns: string
       }
+      save_player_goals: {
+        Args: { p_goals: Json; p_matchday: string }
+        Returns: undefined
+      }
+      search_players_by_username: {
+        Args: { p_query: string }
+        Returns: {
+          display_name: string
+          id: string
+          username: string
+        }[]
+      }
       season_invite: {
         Args: { p_token: string }
         Returns: {
@@ -1074,6 +1344,7 @@ export type Database = {
           squad_size: number
         }[]
       }
+      season_invite_token: { Args: { p_season: string }; Returns: string }
       season_public_formats: {
         Args: { p_season: string }
         Returns: {
@@ -1101,6 +1372,10 @@ export type Database = {
         Args: { p_matchday: string; p_status: string }
         Returns: undefined
       }
+      set_my_discoverable: {
+        Args: { p_discoverable: boolean }
+        Returns: boolean
+      }
       shift_season_seeds_up: {
         Args: { p_from: number; p_season: string }
         Returns: undefined
@@ -1109,6 +1384,25 @@ export type Database = {
         Args: { p_discipline: string; p_from: number }
         Returns: undefined
       }
+      take_full_notice: {
+        Args: { p_matchday: string }
+        Returns: {
+          auth: string
+          discipline_id: string
+          endpoint: string
+          matchday_number: number
+          p256dh: string
+          season_id: string
+          season_name: string
+          signup_cap: number
+        }[]
+      }
+      transfer_season_admin: {
+        Args: { p_entry: string; p_season: string }
+        Returns: undefined
+      }
+      unlink_seat: { Args: { p_entry: string }; Returns: undefined }
+      username_available: { Args: { p_username: string }; Returns: boolean }
     }
     Enums: {
       [_ in never]: never

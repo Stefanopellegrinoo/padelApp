@@ -1,6 +1,6 @@
 import { createServerClient, type CookieOptions } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
-import { fetchWithFreshTokenRetry, type Client } from './db/client'
+import { fetchWithFreshTokenRetry, sessionCookieOptions, type Client } from './db/client'
 import { legacyFechaRedirectTarget, parseLegacyFechaPath } from './db/legacy-fecha-redirect'
 
 export async function middleware(request: NextRequest) {
@@ -11,6 +11,7 @@ export async function middleware(request: NextRequest) {
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? '',
     {
       global: { fetch: fetchWithFreshTokenRetry },
+      cookieOptions: sessionCookieOptions,
       cookies: {
         getAll() {
           return request.cookies.getAll()
@@ -44,6 +45,17 @@ export async function middleware(request: NextRequest) {
     const redirect = NextResponse.redirect(login)
     for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie)
     return redirect
+  }
+
+  // La puerta del @usuario (odd/tasks/amigos-faciles.md, S7): quien tiene
+  // sesión y todavía no lo eligió va una sola vez a `/elegir-usuario`, y de
+  // ahí vuelve a donde iba. Sólo en las privadas —la propia pantalla, el
+  // login, el registro, Privacidad y borrar la cuenta no lo son— y sólo en
+  // GET: un POST es una server action (cerrar sesión, por ejemplo) y no tiene
+  // que rebotar.
+  if (user !== null && request.method === 'GET' && isPrivatePath(request.nextUrl.pathname)) {
+    const elegir = await usernameGate(supabase as unknown as Client, request, response, user.id)
+    if (elegir !== null) return elegir
   }
 
   // REQ-NR-5: PnP-1000 tiene bookmarkeada `/torneo/{id}/fechas/{n}` (sin
@@ -81,6 +93,53 @@ export async function middleware(request: NextRequest) {
 }
 
 /**
+ * La cookie que recuerda que ESTE usuario ya eligió su @usuario, para no
+ * preguntarle a la base en cada pedido. Guarda el id del usuario y no un
+ * "sí": una cookie de otra sesión en el mismo navegador no sirve. Falsificarla
+ * sólo saltea la pantalla para uno mismo, que no gana nada: el @usuario lo
+ * pide la base al buscar y nadie escribe `players` directo (0118).
+ */
+const USERNAME_COOKIE = 'padel-usuario'
+const USERNAME_COOKIE_MAX_AGE = 60 * 60 * 24 * 365
+
+/**
+ * Una RPC (`my_username`, 0122) si la cookie no dice ya que sí. Devuelve el
+ * redirect a `/elegir-usuario?next=<adonde iba>` o `null` para seguir. Si la
+ * pregunta falla, deja pasar: la puerta es para que todos elijan uno, no una
+ * defensa, y frenar la app entera por eso sería peor.
+ */
+async function usernameGate(
+  supabase: Client,
+  request: NextRequest,
+  response: NextResponse,
+  userId: string,
+): Promise<NextResponse | null> {
+  if (request.cookies.get(USERNAME_COOKIE)?.value === userId) return null
+
+  const { data, error } = await supabase.rpc('my_username')
+  if (error !== null) return null
+
+  if (data !== null) {
+    response.cookies.set(USERNAME_COOKIE, userId, {
+      ...sessionCookieOptions,
+      sameSite: 'lax',
+      path: '/',
+      maxAge: USERNAME_COOKIE_MAX_AGE,
+    })
+    return null
+  }
+
+  const elegir = request.nextUrl.clone()
+  elegir.pathname = '/elegir-usuario'
+  elegir.search = ''
+  elegir.searchParams.set('next', request.nextUrl.pathname + request.nextUrl.search)
+  // Las cookies de un refresco viajan igual que en el redirect al login.
+  const redirect = NextResponse.redirect(elegir)
+  for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie)
+  return redirect
+}
+
+/**
  * Las pantallas del torneo son privadas y las frena RLS, que sin sesión no
  * devuelve una fila y deja a `seasonHeader` tirando `EdgeError`. Eso, sin nadie
  * que lo agarre, es la página blanca de Next en inglés — y el link del torneo
@@ -108,6 +167,9 @@ function isPrivatePath(pathname: string): boolean {
   // ("Entrá con tu cuenta...") y sin nadie que lo agarre es la misma página
   // blanca en inglés que motivó agregar `/torneos` acá arriba.
   if (path === '/amigos' || path.startsWith('/amigos/')) return true
+  // El perfil, el tuyo y el de otro (odd/tasks/amigos-faciles.md, S9): sin
+  // sesión no hay a quién mostrárselo, y `player_profile` no responde a `anon`.
+  if (path === '/perfil' || path.startsWith('/perfil/')) return true
   return path.startsWith('/torneo/') && !path.endsWith('/reglas')
 }
 

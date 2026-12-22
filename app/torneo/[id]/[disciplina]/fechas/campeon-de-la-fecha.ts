@@ -11,7 +11,7 @@
  * tres; y llamaba `games` a lo que en FIFA son goles.
  */
 
-import { members, sameSide, type MatchFormat, type MatchResult, type Side } from '@/core'
+import { members, sameSide, type Award, type MatchFormat, type MatchResult, type Side, type TeamScore } from '@/core'
 
 /**
  * Partidos ganados–(empatados)–perdidos y diferencia de la unidad que
@@ -33,9 +33,9 @@ import { members, sameSide, type MatchFormat, type MatchResult, type Side } from
 export function championRecord(
   matches: readonly MatchResult[],
   champion: Side,
-  // ponytail: ya no se lee —la unidad viene aparte—; sigue en la firma porque la
-  // pantalla y su test de cableado la nombran. Sacarla con ellos si molesta.
-  _format: MatchFormat,
+  // Sólo para la partida de ajedrez (`resultado`): ahí la diferencia sería
+  // contar las partidas otra vez y no se dice. La unidad viene aparte.
+  format: MatchFormat,
   allowsDraw: boolean,
   unit: string,
 ): string {
@@ -75,7 +75,8 @@ export function championRecord(
   const diff = scoreFor - scoreAgainst
   const sign = diff >= 0 ? '+' : ''
   const partidos = allowsDraw ? `${won}–${drawn}–${lost}` : `${won}–${lost}`
-  return `${partidos} · ${sign}${diff} ${unit}`
+  if (format.resultado === true) return partidos
+  return `${partidos}, ${sign}${diff} ${unit}`
 }
 
 /** Los nombres del lado unidos con `&`: uno solo cuando la disciplina es de a uno. */
@@ -83,4 +84,36 @@ export function sideNames(side: Side, nameById: ReadonlyMap<string, string>): st
   return members(side)
     .map((entryId) => nameById.get(entryId) ?? '?')
     .join(' & ')
+}
+
+/**
+ * El ganador de una fecha por pinos (bowling, S4): quien cobró el 1° —todos,
+ * si lo compartieron— y su total. No hay partidos que contar, así que la
+ * marca son los pinos. `null` sin awards (una fecha vieja sin cerrar bien).
+ */
+export function rankingChampion(
+  awards: readonly Award[],
+  scores: ReadonlyMap<string, number>,
+  nameById: ReadonlyMap<string, string>,
+  unit: string,
+): { names: string; record: string } | null {
+  const first = awards.filter((award) => award.position === 1).map((award) => award.entryId)
+  if (first.length === 0) return null
+  const score = scores.get(first[0] ?? '')
+  return {
+    names: first.map((entryId) => nameById.get(entryId) ?? '?').join(' y '),
+    record: score === undefined ? '' : `${score} ${unit}`,
+  }
+}
+
+/**
+ * El resultado de una fecha por equipos (odd/tasks/equipos.md): quién ganó, o
+ * "Empate", y el marcador "A 5 – 3 B". No hay un campeón que nombrar: ganó un
+ * equipo entero. Lo usan la lista, la fecha cerrada e Inicio.
+ */
+export function teamsResult(score: TeamScore): { names: string; record: string } {
+  return {
+    names: score.A === score.B ? 'Empate' : `Ganó el equipo ${score.A > score.B ? 'A' : 'B'}`,
+    record: `A ${score.A} – ${score.B} B`,
+  }
 }

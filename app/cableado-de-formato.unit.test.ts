@@ -55,6 +55,8 @@ const escena = vi.hoisted(() => ({
   disciplines: [] as DisciplineHeader[],
   /** `null` = nadie logueado, que es la rama pública de Reglas (S76). */
   user: { id: 'admin' } as { id: string } | null,
+  /** `false` = logueado pero RLS le oculta la temporada (`seasonHeaderOrNull` -> `null`). */
+  participante: true,
   // Rebanada 3a de "reglas por disciplina": `hasMasters`/`pairSize`/
   // `allowsDraw` reales (0069), mismo criterio que `disciplina()` abajo — sin
   // esto la rama anónima le pasaría `undefined` a `RulesBody.shape`.
@@ -99,9 +101,23 @@ vi.mock('@/db/read', async (importOriginal) => {
       status: 'ACTIVE',
       regularMatchdays: 10,
       isAdmin: true,
-      inviteToken: 'token',
+      inviteToken: null,
       disciplines: escena.disciplines,
     }),
+    seasonHeaderOrNull: async () =>
+      escena.participante
+        ? {
+            id: 's1',
+            name: 'Torneo de prueba',
+            status: 'ACTIVE',
+            regularMatchdays: 10,
+            isAdmin: true,
+            inviteToken: null,
+            disciplines: escena.disciplines,
+          }
+        : null,
+    // S8: el token del link ya no viaja en el header; Ajustes lo pide aparte.
+    seasonInviteToken: async () => 'token',
     // Rebanada 2 de "reglas por disciplina": Ajustes lee esto para armar un
     // editor por disciplina (`disciplineId -> rules_text`). Reglas, con o sin
     // sesión, lee el texto de `publicFormats` (torneos-deportes, Tarea 7).
@@ -251,6 +267,21 @@ describe('Reglas con sesión — la página entera, no el componente suelto', ()
     expect(html).not.toContain('Pádel: 1 set a 4 games · FIFA: Marcador de goles')
   })
 
+  /** Logueado sin lugar en la temporada: ve lo mismo que un anónimo (reglas públicas, sin `isAdmin`, con "Ir al inicio"). */
+  it('un logueado que no participa ve las reglas como un anónimo', async () => {
+    escena.user = { id: 'otro' }
+    escena.participante = false
+    escena.publicFormats = [publicFormat('PADEL', PADEL)]
+    try {
+      const html = await reglas(SOLO_PADEL)
+      expect(html).toContain('>Pádel</h2>')
+      expect(html).not.toContain('Editar reglas')
+      expect(html).toContain('Ir al inicio')
+    } finally {
+      escena.participante = true
+    }
+  })
+
   /**
    * R11: el bloque de Pádel narra Masters y "Cómo se arman las parejas"
    * (`hasMasters: true, pairSize: 2`); el de FIFA (`hasMasters: false,
@@ -320,10 +351,15 @@ function panelDeReglas(html: string): string {
 }
 
 describe('Ajustes — la página entera', () => {
-  /** PIN de no-regresión: con una sola disciplina la fila dice lo de siempre. */
-  it('con una sola disciplina la fila dice exactamente lo de siempre', async () => {
+  /**
+   * PIN de no-regresión: con una sola disciplina el formato del partido se
+   * sigue viendo en Ajustes, sin el prefijo del deporte. Desde el rediseño
+   * (odd/tasks/rediseno-app.md, T10) ya no hay fila resumen con ancla: el
+   * formato vive en las reglas del deporte, que están en la misma página.
+   */
+  it('con una sola disciplina el formato del partido se ve en sus reglas, sin prefijo', async () => {
     const html = await ajustes(SOLO_PADEL)
-    expect(html).toContain('1 set a 4 games ›')
+    expect(panelDeReglas(html)).toContain('Partidos a 1 set de 4 games.')
     expect(html).not.toContain('Pádel: 1 set a 4 games')
   })
 
@@ -366,10 +402,14 @@ describe('Ajustes — la página entera', () => {
     expect(html).toContain('href="/torneo/s1/fifa/ajustes"')
   })
 
-  /** Con una sola, el link de siempre a la tabla -- no hay una segunda pantalla de ajustes a la que apuntar. */
-  it('con una sola disciplina la lista de Disciplinas linkea a la tabla, sin cambio', async () => {
+  /**
+   * Con una sola no hay lista de deportes: no hay una segunda pantalla de
+   * ajustes a la que apuntar, y una fila que lleva a la Tabla no es un ajuste
+   * (rediseño, T10). Las reglas del único deporte están en la misma página.
+   */
+  it('con una sola disciplina no hay lista de deportes: ni fila a la tabla ni a un segundo Ajustes', async () => {
     const html = await ajustes(SOLO_PADEL)
-    expect(html).toContain('href="/torneo/s1/padel"')
+    expect(html).not.toContain('href="/torneo/s1/padel"')
     expect(html).not.toContain('href="/torneo/s1/padel/ajustes"')
   })
 })

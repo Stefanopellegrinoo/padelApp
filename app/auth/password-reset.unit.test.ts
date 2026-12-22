@@ -43,6 +43,13 @@ describe('requestPasswordReset', () => {
     expect(auth.resetPasswordForEmail).not.toHaveBeenCalled()
   })
 
+  it('un mail gigante no llega a Supabase', async () => {
+    const state = await requestPasswordReset(initial, form({ email: `${'a'.repeat(5000)}@mail.com` }))
+
+    expect(state).toEqual({ error: 'Escribí un mail válido, con @ y dominio.', sent: false })
+    expect(auth.resetPasswordForEmail).not.toHaveBeenCalled()
+  })
+
   it('pide el mail a Supabase con el mail sin espacios y dice que lo mandó', async () => {
     auth.resetPasswordForEmail.mockResolvedValue({ data: {}, error: null })
 
@@ -72,6 +79,13 @@ describe('requestPasswordReset', () => {
 
 describe('setNewPassword', () => {
   const initial = { error: null }
+
+  it('una clave gigante no llega a Supabase', async () => {
+    const state = await setNewPassword(initial, form({ password: 'a'.repeat(5000) }))
+
+    expect(state.error).toMatch(/^La contraseña no puede pasar de \d+ caracteres\.$/)
+    expect(auth.updateUser).not.toHaveBeenCalled()
+  })
 
   it('pide mínimo 6 caracteres sin llamar a Supabase', async () => {
     const state = await setNewPassword(initial, form({ password: '12345' }))

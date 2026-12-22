@@ -1,9 +1,10 @@
 import {
   defaultConfig, disciplineProfile, isSportId, SPORT_IDS, sportFamily, sportLabel, sportOf, tallySets,
-  type GoalsSport, type MatchFormat, type SetScore, type SetsSport, type SportId, type TournamentSport,
+  type GoalsSport, type MatchFormat, type ResultSport, type SetScore, type SetsSport, type SportId, type TournamentSport,
 } from '@/core'
 import { EdgeError } from './errors'
 import { matchError } from './validate'
+import { playerNames } from './read'
 import type { Client } from './client'
 import type { Database } from './database.types'
 
@@ -522,22 +523,16 @@ async function casualesEntre(supabase: Client, me: string, friendPlayerId: strin
     else bucket.push(fila)
   }
 
-  // `players_read` está abierta (0002_rls.sql), así que todo id real tiene
-  // nombre: si falta, es un corte o una inconsistencia, y `requireName` lo dice.
+  // S3 (security-hardening): los nombres salen de `player_display_names`
+  // (security definer, 0103), no de `players` directo. Todos estos ids son el
+  // propio usuario, su amigo o alguien de un partido casual compartido.
   const nombreIds = [
     ...new Set([
       ...jugadores.flatMap((fila) => (fila.player_id === null ? [] : [fila.player_id])),
       ...partidos.flatMap((row) => [row.created_by, row.updated_by]),
     ]),
   ]
-  const nombresResult = await supabase
-    .from('players')
-    .select('id, display_name', { count: 'exact' })
-    .in('id', nombreIds)
-    .order('id', { ascending: true })
-  const nombrePorId = new Map(
-    assertComplete(nombresResult, 'nombres').map((row) => [row.id, row.display_name] as const),
-  )
+  const nombrePorId = await playerNames(supabase, nombreIds)
 
   const setsPorPartido = new Map<string, Array<{ games_a: number; games_b: number }>>()
   const setsResult = await supabase
@@ -680,12 +675,211 @@ export async function acceptFriendship(supabase: Client, friendshipId: string): 
   }
 }
 
+// ── la amistad con UNA persona, por el par (odd/tasks/amigos-faciles.md, S2) ──
+// El perfil del torneo conoce a la persona, no la fila: todo va por
+// `friendPlayerId`. El par se arma con `.eq` sobre las dos columnas, nunca con
+// un `.or()` de texto -- el id viene de un formulario, y meterlo en un filtro
+// armado a mano dejaría colar comas y paréntesis en la consulta.
+
+/** En qué está la amistad entre el caller y otra persona. `requestedAt` es el `created_at` del pedido. */
+export type FriendshipStatus =
+  | { kind: 'none' }
+  | { kind: 'sent'; friendshipId: string }
+  | { kind: 'received'; friendshipId: string; requestedAt: string }
+  | { kind: 'friends'; friendshipId: string }
+
+function parCon(me: string, friendPlayerId: string): [string, string] {
+  return me < friendPlayerId ? [me, friendPlayerId] : [friendPlayerId, me]
+}
+
+/**
+ * Si `playerId` es alguien con quien tengo contexto (el de
+ * `player_display_names`, 0103) y no tiene cuenta: la borró (0108) o es un
+ * jugador tipeado que nadie reclamó. De un extraño `players_with_account`
+ * (0117) no responde, así que para él da false y todo queda como antes.
+ */
+async function yaNoTieneCuenta(supabase: Client, playerId: string): Promise<boolean> {
+  const [nombres, conCuenta] = await Promise.all([
+    playerNames(supabase, [playerId]),
+    playersWithAccount(supabase, [playerId]),
+  ])
+  return nombres.has(playerId) && !conCuenta.has(playerId)
+}
+
+/**
+ * `friendshipWith` sin juntar los casos sin amistad posible: `addFriend`
+ * necesita saber si es porque la persona ya no tiene cuenta. Sin fila entre
+ * los dos es el único caso que lo pregunta: borrar la cuenta (0108) se lleva
+ * las amistades y los pedidos.
+ */
+async function amistadCon(
+  supabase: Client,
+  friendPlayerId: string,
+): Promise<FriendshipStatus | 'sin cuenta' | null> {
+  const { data: me, error: idError } = await supabase.rpc('my_player_id')
+  if (idError !== null) throw new EdgeError(`No se pudo identificar tu cuenta: ${idError.message}`)
+  if (me === null || me === friendPlayerId) return null
+
+  const [playerA, playerB] = parCon(me, friendPlayerId)
+  const { data: fila, error } = await supabase
+    .from('friendships')
+    .select('id, requested_by, accepted_at, created_at')
+    .eq('player_a', playerA)
+    .eq('player_b', playerB)
+    .maybeSingle()
+  if (error?.code === '22P02') throw new EdgeError('Ese ID no es válido.')
+  if (error !== null) throw new EdgeError(`No se pudo leer la amistad: ${error.message}`)
+
+  if (fila === null) return (await yaNoTieneCuenta(supabase, friendPlayerId)) ? 'sin cuenta' : { kind: 'none' }
+  if (fila.accepted_at !== null) return { kind: 'friends', friendshipId: fila.id }
+  if (fila.requested_by === me) return { kind: 'sent', friendshipId: fila.id }
+  return { kind: 'received', friendshipId: fila.id, requestedAt: fila.created_at }
+}
+
+/**
+ * La amistad con `friendPlayerId`, vista desde el caller. `null` si no hay
+ * sesión, si es uno mismo o si la persona ya no tiene cuenta (la borró,
+ * 0108): ahí no hay amistad posible, y la pantalla no muestra nada. Un
+ * tercero no ve filas ajenas (`friendships_read`, 0070), así que para él la
+ * respuesta es `none`.
+ */
+export async function friendshipWith(supabase: Client, friendPlayerId: string): Promise<FriendshipStatus | null> {
+  const estado = await amistadCon(supabase, friendPlayerId)
+  return estado === 'sin cuenta' ? null : estado
+}
+
+/**
+ * "Agregar" en el perfil: manda el pedido. Si el otro ya me había pedido,
+ * acepta SU pedido en vez de crear otro (decisión del orquestador en
+ * odd/tasks/amigos-faciles.md) -- en la pantalla no pasa, porque ahí va la
+ * tarjeta, pero una pantalla vieja sí puede mandarlo. Con el pedido ya hecho,
+ * o ya amigos, no toca nada. Devuelve en qué quedó. A quien ya no tiene
+ * cuenta no le manda nada: el pedido no lo vería nadie.
+ */
+export async function addFriend(supabase: Client, friendPlayerId: string): Promise<'sent' | 'friends'> {
+  const estado = await amistadCon(supabase, friendPlayerId)
+  if (estado === 'sin cuenta') throw new EdgeError('Esa persona ya no tiene cuenta.')
+  if (estado?.kind === 'received') {
+    await acceptFriendship(supabase, estado.friendshipId)
+    return 'friends'
+  }
+  if (estado?.kind === 'sent' || estado?.kind === 'friends') return estado.kind
+  // `null` (uno mismo o sin sesión) también cae acá: `requestFriendship` ya
+  // tiene el mensaje de cada caso.
+  await requestFriendship(supabase, friendPlayerId)
+  return 'sent'
+}
+
+/** "Aceptar" en la tarjeta del perfil: el pedido que me hizo `friendPlayerId`. Ya amigos no es un error. */
+export async function acceptFriendRequestFrom(supabase: Client, friendPlayerId: string): Promise<void> {
+  const estado = await friendshipWith(supabase, friendPlayerId)
+  if (estado?.kind === 'friends') return
+  if (estado?.kind !== 'received') throw new EdgeError('No se pudo aceptar: el pedido ya no está.')
+  await acceptFriendship(supabase, estado.friendshipId)
+}
+
+/**
+ * Borra un pedido PENDIENTE del par: el mío ("Deshacer") o el del otro (✕,
+ * rechazar). `friendships_delete` (0070) deja borrar a cualquiera de los dos
+ * en cualquier momento, así que acotar a pendiente y a quién lo pidió es
+ * cosa de esta función: "Deshacer" un segundo tarde no puede borrar una
+ * amistad que el otro acaba de aceptar. `count: 'exact'` porque un DELETE que
+ * no toca ninguna fila no es un error en PostgREST.
+ */
+async function borrarPedido(supabase: Client, friendPlayerId: string, de: 'mio' | 'suyo'): Promise<void> {
+  const verbo = de === 'mio' ? 'deshacer' : 'rechazar'
+  const me = await myPlayerId(supabase, `${verbo} un pedido`)
+  const [playerA, playerB] = parCon(me, friendPlayerId)
+  const { error, count } = await supabase
+    .from('friendships')
+    .delete({ count: 'exact' })
+    .eq('player_a', playerA)
+    .eq('player_b', playerB)
+    .eq('requested_by', de === 'mio' ? me : friendPlayerId)
+    .is('accepted_at', null)
+  if (error?.code === '22P02') throw new EdgeError('Ese ID no es válido.')
+  if (error !== null) throw new EdgeError(`No se pudo ${verbo}: ${error.message}`)
+  if (count === 0) throw new EdgeError(`No se pudo ${verbo}: el pedido ya no está pendiente.`)
+}
+
+/** "Deshacer" en el aviso: borra MI pedido pendiente a `friendPlayerId`. */
+export async function cancelFriendRequest(supabase: Client, friendPlayerId: string): Promise<void> {
+  await borrarPedido(supabase, friendPlayerId, 'mio')
+}
+
+/** ✕ en la tarjeta: rechaza (borra) el pedido pendiente que me hizo `friendPlayerId`. Sin aviso al otro. */
+export async function rejectFriendRequest(supabase: Client, friendPlayerId: string): Promise<void> {
+  await borrarPedido(supabase, friendPlayerId, 'suyo')
+}
+
+// ── el link de amistad (odd/tasks/amigos-faciles.md, S5; 0112-0116) ─────────────
+// Todo por funciones `security definer` que sacan la identidad de `auth.uid()`:
+// ninguna recibe el jugador de quien llama. Sus errores para una persona salen
+// con `raise exception` (P0001) y viajan tal cual; cualquier otro es un fallo
+// de verdad y lleva su contexto.
+
+function errorDelLink(error: { code?: string; message: string }, queHacia: string): EdgeError {
+  return new EdgeError(error.code === 'P0001' ? error.message : `No se pudo ${queHacia}: ${error.message}`)
+}
+
+/** Tu link de amistad (el token): lo crea la primera vez y después devuelve siempre el mismo. */
+export async function myFriendInvite(supabase: Client): Promise<string> {
+  const { data, error } = await supabase.rpc('my_friend_invite')
+  if (error !== null) throw errorDelLink(error, 'leer tu link de amistad')
+  return data
+}
+
+/** "Cambiar el link": uno nuevo, y el de ahora deja de andar. Las amistades hechas siguen. */
+export async function rotateFriendInvite(supabase: Client): Promise<string> {
+  const { data, error } = await supabase.rpc('rotate_friend_invite')
+  if (error !== null) throw errorDelLink(error, 'cambiar el link')
+  return data
+}
+
+/** Cómo estás con quien te pasó el link: vos mismo, ya amigos, un pedido pendiente (de cualquiera de los dos) o nada. */
+export type FriendInviteRelation = 'self' | 'friends' | 'pending' | 'none'
+
+export interface FriendInvitePreview {
+  inviterId: string
+  displayName: string
+  relation: FriendInviteRelation
+}
+
+const RELACIONES: readonly FriendInviteRelation[] = ['self', 'friends', 'pending', 'none']
+
+/**
+ * Lo que muestra `/amigo/[token]`: quién invita y cómo estás con esa persona.
+ * `null` si el link no existe o se cambió; la base no dice cuál de las dos.
+ */
+export async function friendInvitePreview(supabase: Client, token: string): Promise<FriendInvitePreview | null> {
+  const { data, error } = await supabase.rpc('friend_invite_preview', { p_token: token })
+  if (error !== null) throw errorDelLink(error, 'leer el link de amistad')
+  const fila = data?.[0]
+  if (fila === undefined) return null
+  const relation = RELACIONES.find((r) => r === fila.relation)
+  if (relation === undefined) throw new EdgeError(`El link de amistad trajo una relación desconocida: ${fila.relation}.`)
+  return { inviterId: fila.inviter_id, displayName: fila.display_name, relation }
+}
+
+/**
+ * "Sumarme como amigo": quedan amigos al toque, o acepta el pedido pendiente
+ * que hubiera entre los dos. Ya amigos no es un error. Devuelve el jugador que
+ * invitó, para ir a su historial.
+ */
+export async function acceptFriendInvite(supabase: Client, token: string): Promise<string> {
+  const { data, error } = await supabase.rpc('accept_friend_invite', { p_token: token })
+  if (error !== null) throw errorDelLink(error, 'sumarte como amigo')
+  return data
+}
+
 export interface Friend {
   friendshipId: string
   playerId: string
   displayName: string
   accepted: boolean
   theyAsked: boolean
+  /** Cuándo se pidió (`created_at` de la fila): el "hace 3 días" de "Pedidos enviados". */
+  createdAt: string
 }
 
 /**
@@ -710,24 +904,14 @@ export async function friendsOf(supabase: Client): Promise<Friend[]> {
 
   const { data: filas, error } = await supabase
     .from('friendships')
-    .select('id, player_a, player_b, requested_by, accepted_at')
+    .select('id, player_a, player_b, requested_by, accepted_at, created_at')
   if (error !== null) throw new EdgeError(`No se pudieron leer tus amigos: ${error.message}`)
 
   const otroDe = (fila: { player_a: string; player_b: string }): string =>
     fila.player_a === me ? fila.player_b : fila.player_a
 
   const otros = (filas ?? []).map(otroDe)
-  const nombrePor = new Map<string, string>()
-  if (otros.length > 0) {
-    const { data: jugadores, error: jugadoresError } = await supabase
-      .from('players')
-      .select('id, display_name')
-      .in('id', otros)
-    if (jugadoresError !== null) {
-      throw new EdgeError(`No se pudieron leer tus amigos: ${jugadoresError.message}`)
-    }
-    for (const jugador of jugadores ?? []) nombrePor.set(jugador.id, jugador.display_name)
-  }
+  const nombrePor = await playerNames(supabase, otros)
 
   return (filas ?? []).map((fila) => {
     const playerId = otroDe(fila)
@@ -737,6 +921,7 @@ export async function friendsOf(supabase: Client): Promise<Friend[]> {
       displayName: nombrePor.get(playerId) ?? '',
       accepted: fila.accepted_at !== null,
       theyAsked: fila.requested_by !== me,
+      createdAt: fila.created_at,
     }
   })
 }
@@ -849,8 +1034,12 @@ function parseSetsResult(sport: SetsSport, input: CasualResultInput) {
     gamesPerSet: intInRange(input.gamesPerSet, sport.gamesPerSet, `Los ${sport.unit} por set`),
   }
   const sets = parseSets(input.sets)
-  const problem = matchError(sets.map((s) => ({ gamesA: s.mine, gamesB: s.theirs })), format, false)
-  if (problem !== null) throw new EdgeError(problem)
+  const games = sets.map((s) => ({ gamesA: s.mine, gamesB: s.theirs }))
+  const problem = matchError(games, format, false)
+  // Con el set real (odd/tasks/mas-deportes.md, S6), un partido cargado con la
+  // regla de antes (un 6-5) se tiene que poder volver a guardar.
+  const deAntes = format.ventaja === true ? matchError(games, { ...format, ventaja: false }, false) : problem
+  if (problem !== null && deAntes !== null) throw new EdgeError(problem)
   const mine = sets.filter((s) => s.mine > s.theirs).length
   const theirs = sets.filter((s) => s.theirs > s.mine).length
   return { outcome: mine > theirs ? ('won' as const) : ('lost' as const), format, sets }
@@ -884,6 +1073,25 @@ function parseGoalsResult(sport: GoalsSport, input: CasualResultInput) {
   return { outcome, scoreMine, scoreTheirs, ...teams }
 }
 
+/**
+ * Gana, pierde o tablas (ajedrez, odd/tasks/mas-deportes.md S3): sólo el
+ * `outcome`. Las tablas se guardan como cualquier empate casual, con
+ * `winner_side` null (`saveArgs`); sin marcador ni sets que guardar.
+ */
+function parseResultResult(sport: ResultSport, input: CasualResultInput) {
+  const raw = input.outcome
+  if (raw !== 'won' && raw !== 'lost' && raw !== 'drew') {
+    throw new EdgeError('Decinos quién ganó, o si fueron tablas.')
+  }
+  if (normalizeTeam(input.teamMine) !== null || normalizeTeam(input.teamTheirs) !== null) throw new EdgeError(TEAMS_ONLY)
+  const sets = input.sets.trim()
+  if (input.scoreMine.trim() !== '' || input.scoreTheirs.trim() !== '' || (sets !== '' && sets !== '[]')) {
+    throw new EdgeError(`El ${sport.label.toLowerCase()} se carga con gana, pierde o tablas: sin marcador.`)
+  }
+  const outcome: CasualOutcome = raw
+  return { outcome }
+}
+
 /** Valida el resultado de un partido casual según la familia de marcador de su deporte. */
 export function parseCasualResult(input: CasualResultInput): CasualResult {
   if (!isSportId(input.sport)) throw new EdgeError('Elegí un deporte de la lista.')
@@ -899,6 +1107,11 @@ export function parseCasualResult(input: CasualResultInput): CasualResult {
     }
     case 'goals':
       return { sport: input.sport, playedOn: input.playedOn, format: null, sets: null, ...parseGoalsResult(sport, input) }
+    case 'result':
+      return {
+        sport: input.sport, playedOn: input.playedOn, ...parseResultResult(sport, input),
+        scoreMine: null, scoreTheirs: null, teamMine: null, teamTheirs: null, format: null, sets: null,
+      }
     default: {
       const never: never = sport
       throw new Error(`familia desconocida: ${String(never)}`)
@@ -1137,5 +1350,375 @@ export async function casualParticipantIds(supabase: Client, matchId: string): P
   if (result.error?.code === '22P02') throw new EdgeError('Ese ID no es válido.')
   return assertComplete(result, 'jugadores del partido').flatMap((fila) =>
     fila.player_id === null ? [] : [fila.player_id],
+  )
+}
+
+// ── gente de tus torneos (odd/tasks/amigos-faciles.md, T2, S3) ──────────────
+
+/** Alguien con cuenta que jugó un torneo conmigo y todavía no es mi amigo ni tiene un pedido conmigo. */
+export interface GenteDeTorneo {
+  playerId: string
+  displayName: string
+  /**
+   * Los nombres de los torneos que compartimos, el más nuevo primero
+   * (`enOrdenDeTorneo`): el formato de S11 muestra el primero. Nunca vacío.
+   */
+  torneos: string[]
+  /** Los ids de esos torneos, en el mismo orden que `torneos`: el filtro de "Ver todas" (S10). */
+  seasonIds: string[]
+  /** En cuántas fechas de torneo jugamos los dos (decisión del orquestador). Puede ser 0. */
+  fechasJuntos: number
+}
+
+/** El techo de filas de PostgREST (`max_rows`, `supabase/config.toml`): una página. */
+const PAGINA = 1000
+
+/**
+ * Cuántos uuids van en una IN. Medido (ver el `ponytail:` de `historyWith`):
+ * 218 entran en la URL, 219 dan 414. 150 deja margen.
+ */
+const TANDA_IN = 150
+
+/** Cuántos ids por llamada a `player_display_names`: la función también corta en `max_rows`. */
+const TANDA_NOMBRES = 500
+
+/** Lo que hace falta de una temporada para nombrarla y ordenarla. */
+interface TemporadaCompartida {
+  id: string
+  name: string
+  created_at: string
+}
+
+/**
+ * Los torneos compartidos, siempre en el mismo orden (S11, el primero es el
+ * que se nombra): el más nuevo primero (`created_at`), y con la misma fecha
+ * por nombre y después por id, así el orden es total. El más nuevo es el que
+ * estás jugando o jugaste último: de ahí lo tenés más presente. Lo usan
+ * `genteDeTusTorneos` y `torneosCompartidosCon`, así las sugerencias y los
+ * pedidos nombran el mismo torneo.
+ */
+function enOrdenDeTorneo(
+  seasonIds: Iterable<string>,
+  temporadaPorId: ReadonlyMap<string, TemporadaCompartida>,
+): TemporadaCompartida[] {
+  return [...seasonIds]
+    .map((seasonId) => {
+      const temporada = temporadaPorId.get(seasonId)
+      if (temporada === undefined) throw new EdgeError(`No se pudo leer el torneo ${seasonId}.`)
+      return temporada
+    })
+    .sort(
+      (a, b) =>
+        Date.parse(b.created_at) - Date.parse(a.created_at) ||
+        a.name.localeCompare(b.name, 'es') ||
+        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    )
+}
+
+function enTandas<T>(items: readonly T[], tamaño: number): T[][] {
+  const tandas: T[][] = []
+  for (let i = 0; i < items.length; i += tamaño) tandas.push(items.slice(i, i + tamaño))
+  return tandas
+}
+
+/**
+ * De `playerIds`, los que siguen teniendo cuenta (`players_with_account`,
+ * 0117). Sólo responde por gente con la que tengo contexto, como
+ * `player_display_names`: un extraño nunca sale, tenga cuenta o no. De a
+ * `TANDA_NOMBRES` ids por llamada, por el mismo techo de filas.
+ */
+export async function playersWithAccount(supabase: Client, playerIds: readonly string[]): Promise<Set<string>> {
+  const tandas = await Promise.all(
+    enTandas([...new Set(playerIds)], TANDA_NOMBRES).map(async (tanda) => {
+      const { data, error } = await supabase.rpc('players_with_account', { p_ids: tanda })
+      if (error !== null) throw new EdgeError(`No se pudo saber quién tiene cuenta: ${error.message}`)
+      return data.map((fila) => fila.id)
+    }),
+  )
+  return new Set(tandas.flat())
+}
+
+/**
+ * Todas las filas de una consulta, de a páginas de 1000 con `.range()`. La
+ * consulta tiene que traer `count: 'exact'` y un orden total (termina en una
+ * clave única): sin orden, dos páginas pueden repetir o saltear filas. Si el
+ * total cambia entre páginas (alguien escribió en el medio), falla en vez de
+ * contar sobre una mezcla de dos fotos -- mismo criterio que `assertComplete`.
+ */
+async function todasLasFilas<T>(
+  consulta: string,
+  pagina: (desde: number, hasta: number) => PromiseLike<{
+    data: T[] | null
+    error: { message: string } | null
+    count: number | null
+  }>,
+  que = 'la gente de tus torneos',
+): Promise<T[]> {
+  const filas: T[] = []
+  let total: number | null = null
+  for (;;) {
+    const result = await pagina(filas.length, filas.length + PAGINA - 1)
+    if (result.error !== null) {
+      throw new EdgeError(`No se pudo leer ${que} (${consulta}): ${result.error.message}`)
+    }
+    const data = result.data ?? []
+    if (result.count === null || (total !== null && result.count !== total)) {
+      throw new EdgeError(`No se pudo leer completa ${que} (${consulta}). Recargá la pantalla.`)
+    }
+    total = result.count
+    filas.push(...data)
+    if (filas.length >= total) return filas
+    if (data.length === 0) {
+      throw new EdgeError(`No se pudo leer completa ${que} (${consulta}). Recargá la pantalla.`)
+    }
+  }
+}
+
+/** `todasLasFilas` para una IN larga: una consulta por tanda de `TANDA_IN` ids, en paralelo. */
+async function todasLasFilasPorTandas<T>(
+  consulta: string,
+  ids: readonly string[],
+  pagina: (tanda: string[], desde: number, hasta: number) => PromiseLike<{
+    data: T[] | null
+    error: { message: string } | null
+    count: number | null
+  }>,
+  que?: string,
+): Promise<T[]> {
+  const tandas = await Promise.all(
+    enTandas(ids, TANDA_IN).map((tanda) => todasLasFilas(consulta, (desde, hasta) => pagina(tanda, desde, hasta), que)),
+  )
+  return tandas.flat()
+}
+
+/**
+ * La gente de mis torneos a la que todavía no agregué (S3): con cuenta, que
+ * tiene un asiento en alguna de mis temporadas, que no soy yo y que no tiene
+ * ninguna fila en `friendships` conmigo -- ni amistad ni pedido, en ninguna
+ * dirección (esos van en "Te pidieron" y "Pedidos enviados"). Un pedido
+ * rechazado se borra (`rejectFriendRequest`), así que esa persona vuelve a
+ * aparecer, como pide S3. Primero los que más fechas jugaron conmigo; con
+ * las mismas, por nombre y después por id, así el orden es total.
+ *
+ * Todo arranca de MIS filas, así que crece con lo que yo jugué y no con el
+ * tamaño de la base. La RLS ya acota cada lectura a mis temporadas
+ * (`entries_read`, `seasons_read` y `match_participants`, 0002/0071):
+ *
+ * 1. `my_player_id`.
+ * 2. Mis asientos (`entries` mías): mis temporadas.
+ * 3. En paralelo: los asientos con cuenta de esas temporadas, las fechas en
+ *    las que jugué (`match_participants` míos), mis filas de `friendships`
+ *    y los nombres de las temporadas.
+ * 4. Quién más jugó en esas fechas (`match_participants` por `matchday_id`).
+ * 5. Los nombres (`player_display_names`, 0103: `players` ya no se lee directo)
+ *    y quién tiene cuenta (`players_with_account`, 0117): quien la borró
+ *    (0108) conserva su asiento, pero no va, porque la sección promete
+ *    "tienen cuenta".
+ *
+ * Cada lectura pagina con `.range()` sobre un orden total (`todasLasFilas`):
+ * pasar de 1000 filas no corta nada en silencio. Las IN van de a 150 ids
+ * (`TANDA_IN`) y los nombres de a 500: ninguna lista larga llega a la URL ni
+ * al techo de filas de la función. Para alguien con una temporada de 12
+ * personas y 12 fechas son 8 pedidos; cada 1000 filas o cada 150 temporadas o
+ * fechas más suma uno por consulta.
+ */
+export async function genteDeTusTorneos(supabase: Client): Promise<GenteDeTorneo[]> {
+  const me = await myPlayerId(supabase, 'ver la gente de tus torneos')
+
+  const misAsientos = await todasLasFilas('tus torneos', (desde, hasta) =>
+    supabase
+      .from('entries')
+      .select('id, season_id', { count: 'exact' })
+      .eq('player_id', me)
+      .order('id', { ascending: true })
+      .range(desde, hasta),
+  )
+  const seasonIds = [...new Set(misAsientos.map((fila) => fila.season_id))]
+  if (seasonIds.length === 0) return []
+
+  const [asientos, misPartidos, amistades, temporadas] = await Promise.all([
+    todasLasFilasPorTandas('asientos', seasonIds, (tanda, desde, hasta) =>
+      supabase
+        .from('entries')
+        .select('id, season_id, player_id', { count: 'exact' })
+        .in('season_id', tanda)
+        .not('player_id', 'is', null)
+        .neq('player_id', me)
+        .order('id', { ascending: true })
+        .range(desde, hasta),
+    ),
+    todasLasFilas('tus fechas', (desde, hasta) =>
+      supabase
+        .from('match_participants')
+        .select('match_id, matchday_id', { count: 'exact' })
+        .eq('player_id', me)
+        .order('match_id', { ascending: true })
+        .order('pair_id', { ascending: true })
+        .range(desde, hasta),
+    ),
+    // `friendships_read` (0070) ya acota a mis filas.
+    todasLasFilas('amigos', (desde, hasta) =>
+      supabase
+        .from('friendships')
+        .select('id, player_a, player_b', { count: 'exact' })
+        .order('id', { ascending: true })
+        .range(desde, hasta),
+    ),
+    todasLasFilasPorTandas('torneos', seasonIds, (tanda, desde, hasta) =>
+      supabase
+        .from('seasons')
+        .select('id, name, created_at', { count: 'exact' })
+        .in('id', tanda)
+        .order('id', { ascending: true })
+        .range(desde, hasta),
+    ),
+  ])
+
+  const conAlgo = new Set(amistades.map((fila) => (fila.player_a === me ? fila.player_b : fila.player_a)))
+  const temporadaPorId = new Map(temporadas.map((fila) => [fila.id, fila]))
+
+  const temporadasDe = new Map<string, Set<string>>()
+  for (const asiento of asientos) {
+    // El filtro de arriba ya saca los null; el tipo no lo sabe.
+    const playerId = requireColumn(asiento.player_id, 'player_id')
+    if (conAlgo.has(playerId)) continue
+    const bucket = temporadasDe.get(playerId) ?? new Set<string>()
+    bucket.add(asiento.season_id)
+    temporadasDe.set(playerId, bucket)
+  }
+  if (temporadasDe.size === 0) return []
+
+  // Una fila por partido mío: la fecha se repite. `match_participants` es una
+  // vista, por eso `requireColumn`.
+  const misFechas = [...new Set(misPartidos.map((fila) => requireColumn(fila.matchday_id, 'matchday_id')))]
+  const [enMisFechas, nombres, conCuenta] = await Promise.all([
+    todasLasFilasPorTandas('fechas juntos', misFechas, (tanda, desde, hasta) =>
+      supabase
+        .from('match_participants')
+        .select('match_id, pair_id, matchday_id, player_id', { count: 'exact' })
+        .in('matchday_id', tanda)
+        .neq('player_id', me)
+        .order('match_id', { ascending: true })
+        .order('pair_id', { ascending: true })
+        .order('player_id', { ascending: true })
+        .range(desde, hasta),
+    ),
+    Promise.all(enTandas([...temporadasDe.keys()], TANDA_NOMBRES).map((tanda) => playerNames(supabase, tanda))),
+    playersWithAccount(supabase, [...temporadasDe.keys()]),
+  ])
+
+  const fechasDe = new Map<string, Set<string>>()
+  for (const fila of enMisFechas) {
+    const playerId = requireColumn(fila.player_id, 'player_id')
+    const bucket = fechasDe.get(playerId) ?? new Set<string>()
+    bucket.add(requireColumn(fila.matchday_id, 'matchday_id'))
+    fechasDe.set(playerId, bucket)
+  }
+  const nombrePorId = new Map(nombres.flatMap((mapa) => [...mapa]))
+
+  return [...temporadasDe.entries()]
+    .filter(([playerId]) => conCuenta.has(playerId))
+    .map(([playerId, suyas]) => {
+      const torneos = enOrdenDeTorneo(suyas, temporadaPorId)
+      return {
+        playerId,
+        // Comparte una temporada conmigo: `player_display_names` siempre lo
+        // resuelve. Que falte es un corte o la función rota -- falla fuerte.
+        displayName: requireName(nombrePorId, playerId),
+        torneos: torneos.map((temporada) => temporada.name),
+        seasonIds: torneos.map((temporada) => temporada.id),
+        fechasJuntos: fechasDe.get(playerId)?.size ?? 0,
+      }
+    })
+    .sort(
+      (a, b) =>
+        b.fechasJuntos - a.fechasJuntos ||
+        a.displayName.localeCompare(b.displayName, 'es') ||
+        (a.playerId < b.playerId ? -1 : a.playerId > b.playerId ? 1 : 0),
+    )
+}
+
+// ── de dónde lo conocés (odd/tasks/amigos-faciles.md, T3, S4) ───────────────
+
+/**
+ * Los torneos que comparto con cada una de `playerIds`: "De Los Pibes del
+ * Martes" en un pedido. Por persona, los nombres en el orden de
+ * `enOrdenDeTorneo`, como en `genteDeTusTorneos`; quien no comparte ninguno queda con `[]`, y la
+ * pantalla no dice nada.
+ *
+ * Compartir es tener los dos un asiento: un torneo que administro sin jugar
+ * lo veo (`is_participant`, 0002) pero no cuenta. Por eso arranca de mis
+ * asientos, y los de ellos se filtran contra esas temporadas.
+ *
+ * Mismos techos que `genteDeTusTorneos`: cada lectura pagina con un orden
+ * total, y los ids van de a `TANDA_IN` por IN. Sin nadie para buscar no lee
+ * nada; con algunos pedidos son 4 consultas.
+ */
+export async function torneosCompartidosCon(
+  supabase: Client,
+  playerIds: readonly string[],
+): Promise<Map<string, string[]>> {
+  const personas = [...new Set(playerIds)]
+  if (personas.length === 0) return new Map()
+  const que = 'de dónde conocés a quien te pidió'
+  const me = await myPlayerId(supabase, 'ver de dónde conocés a alguien')
+
+  const [misAsientos, suyos] = await Promise.all([
+    todasLasFilas(
+      'tus torneos',
+      (desde, hasta) =>
+        supabase
+          .from('entries')
+          .select('id, season_id', { count: 'exact' })
+          .eq('player_id', me)
+          .order('id', { ascending: true })
+          .range(desde, hasta),
+      que,
+    ),
+    // `entries_read` ya acota a las temporadas que veo.
+    todasLasFilasPorTandas(
+      'sus torneos',
+      personas,
+      (tanda, desde, hasta) =>
+        supabase
+          .from('entries')
+          .select('id, season_id, player_id', { count: 'exact' })
+          .in('player_id', tanda)
+          .order('id', { ascending: true })
+          .range(desde, hasta),
+      que,
+    ),
+  ])
+
+  const mias = new Set(misAsientos.map((fila) => fila.season_id))
+  const temporadasDe = new Map(personas.map((playerId) => [playerId, new Set<string>()]))
+  for (const asiento of suyos) {
+    if (!mias.has(asiento.season_id)) continue
+    temporadasDe.get(requireColumn(asiento.player_id, 'player_id'))?.add(asiento.season_id)
+  }
+
+  const compartidas = [...new Set([...temporadasDe.values()].flatMap((ids) => [...ids]))]
+  const temporadas =
+    compartidas.length === 0
+      ? []
+      : await todasLasFilasPorTandas(
+          'nombres de torneos',
+          compartidas,
+          (tanda, desde, hasta) =>
+            supabase
+              .from('seasons')
+              .select('id, name, created_at', { count: 'exact' })
+              .in('id', tanda)
+              .order('id', { ascending: true })
+              .range(desde, hasta),
+          que,
+        )
+  const temporadaPorId = new Map(temporadas.map((fila) => [fila.id, fila]))
+
+  return new Map(
+    [...temporadasDe.entries()].map(([playerId, ids]) => [
+      playerId,
+      enOrdenDeTorneo(ids, temporadaPorId).map((temporada) => temporada.name),
+    ]),
   )
 }

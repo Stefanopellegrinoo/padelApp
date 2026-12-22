@@ -1,16 +1,17 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
-import { redirect } from 'next/navigation'
+import { redirect, RedirectType } from 'next/navigation'
 import { isTournamentSport, type DisciplineId } from '@/core'
 import type { DisciplineRules } from '@/app/deporte/personalizar-reglas-state'
 import { offeredModalities } from '@/app/deporte/tarjeta-state'
 import { addDiscipline, updateDisciplineRules, writeDisciplineRules } from '@/db/discipline'
 import { addToDiscipline, removeFromDiscipline } from '@/db/discipline-entries'
 import { createTeam, deleteTeam } from '@/db/discipline-teams'
+import { transferSeasonAdmin } from '@/db/account'
 import { addSquadSeat, claimOwnSeat, removeSeat, renameSeat, unlinkSeat } from '@/db/entries'
 import { EdgeError } from '@/db/errors'
-import { deleteSeason, renameSeason, updateSeasonPlayersCanScore } from '@/db/season'
+import { deleteSeason, regenerateInviteToken, renameSeason, updateSeasonPlayersCanScore } from '@/db/season'
 import { serverClient } from '@/db/server'
 import { newSportOf, type NewSportInput } from './nuevo-deporte-state'
 
@@ -63,6 +64,9 @@ export async function renameTournament(formData: FormData): Promise<void> {
     problem === null
       ? `/torneo/${seasonId}/ajustes`
       : `/torneo/${seasonId}/ajustes?error=${encodeURIComponent(problem)}`,
+    // En una Server Action `redirect` apila por defecto: cada guardado sumaba
+    // otro Ajustes al historial y "atrás" no salía nunca de acá.
+    RedirectType.replace,
   )
 }
 
@@ -101,7 +105,7 @@ export async function editSeatName(
  */
 export async function takeSeat(seasonId: string, entryId: string): Promise<WriteResult> {
   return onSeason(seasonId, async (supabase) => {
-    await claimOwnSeat(supabase, seasonId, entryId)
+    await claimOwnSeat(supabase, entryId)
   })
 }
 
@@ -110,6 +114,21 @@ export async function unlinkSeatOwner(seasonId: string, entryId: string): Promis
   return onSeason(seasonId, async (supabase) => {
     await unlinkSeat(supabase, entryId)
   })
+}
+
+/** Regenera el link de invitación (S8). Devuelve el token nuevo junto con el resultado. */
+export async function regenerateInviteLink(
+  seasonId: string,
+): Promise<{ ok: true; token: string } | { ok: false; error: string }> {
+  try {
+    const supabase = await serverClient()
+    const token = await regenerateInviteToken(supabase, seasonId)
+    revalidatePath(`/torneo/${seasonId}`, 'layout')
+    return { ok: true, token }
+  } catch (error) {
+    if (error instanceof EdgeError) return { ok: false, error: error.message }
+    throw error
+  }
 }
 
 /**
@@ -290,4 +309,15 @@ export async function removeTournament(seasonId: string): Promise<WriteResult> {
 
   revalidatePath('/torneos')
   redirect('/torneos')
+}
+
+/**
+ * Pasa la administración al jugador del asiento `entryId` (S1,
+ * `odd/tasks/borrar-cuenta.md`). Si sale bien, Ajustes ya no es de quien
+ * llama: se lo manda al torneo.
+ */
+export async function transferAdmin(seasonId: string, entryId: string): Promise<WriteResult> {
+  const result = await onSeason(seasonId, (supabase) => transferSeasonAdmin(supabase, seasonId, entryId))
+  if (result.ok) redirect(`/torneo/${seasonId}`)
+  return result
 }

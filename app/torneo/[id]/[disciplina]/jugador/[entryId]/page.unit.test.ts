@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { defaultConfig, type Award, type DisciplineId, type PlayedMatchday, type Side } from '@/core'
+import { defaultConfig, RESULT_FORMAT, type Award, type DisciplineId, type PlayedMatchday, type Side } from '@/core'
 import type { DisciplineHeader, EntryRow, SquadMember } from '@/db/read'
 import { vi } from 'vitest'
 
@@ -53,6 +53,7 @@ import { vi } from 'vitest'
 
 const D_PADEL = 'd-padel' as DisciplineId
 const D_FIFA = 'd-fifa' as DisciplineId
+const D_AJEDREZ = 'd-ajedrez' as DisciplineId
 
 function side(entryId: string): Side {
   return { size: 1, a: entryId }
@@ -66,6 +67,8 @@ function header(): DisciplineHeader[] {
     // sólo si la pantalla usa ESTE `config`, no el de pádel: con dos fechas
     // de 5 y 5 puntos, contar sólo la mejor 1 da 5, contar las dos da 10.
     { id: D_FIFA, kind: 'FIFA', config: { ...defaultConfig(2, 1), countBestOf: 1 }, ...shape },
+    // Ajedrez: sus lecturas caen en las de pádel; el caso de ajedrez pisa la historia.
+    { id: D_AJEDREZ, kind: 'AJEDREZ', config: { ...defaultConfig(2, 1), matchFormat: RESULT_FORMAT }, ...shape, allowsDraw: true },
   ]
 }
 
@@ -117,6 +120,19 @@ vi.mock('next/navigation', async (importOriginal) => {
   return { ...real, notFound: vi.fn(() => { throw new Error('NEXT_NOT_FOUND') }) }
 })
 
+// La amistad con la persona del perfil (amigos-faciles, S2): sin nada entre los dos por defecto;
+// cada caso pisa el estado una vez. Las acciones no corren acá: sólo se dibuja el control.
+vi.mock('@/db/friends', () => ({
+  friendshipWith: vi.fn(async () => ({ kind: 'none' })),
+}))
+
+vi.mock('@/app/amigos/actions', () => ({
+  agregarAmigo: vi.fn(),
+  deshacerPedido: vi.fn(),
+  aceptarPedidoDe: vi.fn(),
+  rechazarPedidoDe: vi.fn(),
+}))
+
 vi.mock('@/db/server', () => ({
   serverClient: async () => ({}),
 }))
@@ -139,6 +155,8 @@ vi.mock('@/db/read', async (importOriginal) => {
       disciplines: header(),
     })),
     seasonSquadMembersOf: vi.fn(async () => containerSquad()),
+    // Quién mira: nadie por defecto; el caso de "vos" lo pisa una vez.
+    myEntryId: vi.fn(async () => null),
     // Las tres lecturas devuelven algo DISTINTO según qué `disciplineId`
     // reciban -- si la pantalla dejara de pasarlo, las tres caerían al
     // `else` de pádel sin importar el slug de la URL.
@@ -151,13 +169,19 @@ vi.mock('@/db/read', async (importOriginal) => {
   }
 })
 
-async function render(disciplina: string, entryId = 'e1'): Promise<string> {
+async function render(disciplina: string, entryId = 'e1', desde?: string): Promise<string> {
   const { default: JugadorPage } = await import('./page')
   return renderToStaticMarkup(
     await JugadorPage({
       params: Promise.resolve({ id: 's1', disciplina, entryId }),
+      searchParams: Promise.resolve(desde === undefined ? {} : { desde }),
     }),
   )
+}
+
+/** El `<a>` entero (apertura, contenido, cierre) cuyo texto visible es `text`. */
+function linkWith(html: string, text: string): string | undefined {
+  return html.match(new RegExp(`<a [^>]*>(?:(?!</a>).)*?${text}(?:(?!</a>).)*?</a>`))?.[0]
 }
 
 describe('Jugador trae las estadísticas de la disciplina de la URL, no la [0] de la temporada', () => {
@@ -167,7 +191,7 @@ describe('Jugador trae las estadísticas de la disciplina de la URL, no la [0] d
     expect(html).toContain('Padel Uno')
     expect(html).not.toContain('Fifa Uno')
     expect(html).toContain('100%')
-    expect(html).toContain('1° de 2 · 20 puntos')
+    expect(html).toContain('1° de 2, 20 puntos')
   })
 
   it('con el slug de FIFA, el MISMO entryId (e1) sale subcampeón: 2° con 5 puntos (countBestOf de FIFA, no el de pádel), 0% de efectividad', async () => {
@@ -177,15 +201,18 @@ describe('Jugador trae las estadísticas de la disciplina de la URL, no la [0] d
     expect(html).not.toContain('Padel Uno')
     expect(html).toContain('0%')
     expect(html).not.toContain('100%')
-    expect(html).toContain('2° de 2 · 5 puntos')
+    expect(html).toContain('2° de 2, 5 puntos')
   })
 
   it('con 2+ disciplinas, el nombre dice cuál está mostrando', async () => {
     const htmlFifa = await render('fifa')
     const htmlPadel = await render('padel')
 
-    expect(htmlFifa).toContain('Fifa Uno · FIFA')
-    expect(htmlPadel).toContain('Padel Uno · Pádel')
+    // El deporte va arriba, con el torneo; el título es el nombre solo. Sin "·" (el prototipo no lo usa).
+    expect(htmlFifa).toContain('Torneo de prueba, FIFA')
+    expect(htmlPadel).toContain('Torneo de prueba, Pádel')
+    expect(htmlPadel).toMatch(/<h1[^>]*>Padel Uno<\/h1>/)
+    expect(htmlPadel).not.toContain('·')
   })
 
   it('un socio del torneo que no juega ESTA disciplina dice cuál le falta, no un genérico "esta disciplina"', async () => {
@@ -280,6 +307,219 @@ describe('Jugador trae las estadísticas de la disciplina de la URL, no la [0] d
 
     const html = await render('fifa', 'e1')
 
-    expect(html).toContain('1° de 2 · 10 puntos')
+    expect(html).toContain('1° de 2, 10 puntos')
+  })
+})
+
+describe('Jugador: Volver dice a dónde vuelve', () => {
+  it('sin origen, a la Tabla del deporte', async () => {
+    expect(linkWith(await render('padel'), 'Tabla')).toContain('href="/torneo/s1/padel"')
+  })
+
+  it('desde Stats, a Estadísticas; desde Mías, a Mías', async () => {
+    expect(linkWith(await render('padel', 'e1', 'stats'), 'Estadísticas')).toContain('href="/torneo/s1/padel/stats"')
+    expect(linkWith(await render('fifa', 'e1', 'mias'), 'Estadísticas')).toContain('href="/torneo/s1/fifa/stats?tab=mias"')
+  })
+
+  it('un origen que no se conoce cae en la Tabla', async () => {
+    expect(linkWith(await render('padel', 'e1', 'cualquiera'), 'Tabla')).toContain('href="/torneo/s1/padel"')
+  })
+})
+
+describe('Jugador: compañeros y rivales son filas que llevan a su perfil', () => {
+  it('el rival enlaza a su perfil y conserva de dónde se vino', async () => {
+    const html = await render('padel', 'e1', 'stats')
+
+    expect(linkWith(html, 'Padel Dos')).toContain('href="/torneo/s1/padel/jugador/e2?desde=stats"')
+  })
+})
+
+describe('Jugador: tu perfil', () => {
+  it('tu propio perfil lleva la marca "vos" arriba; en el de otro, la marca va en tu fila', async () => {
+    const { myEntryId } = await import('@/db/read')
+    const header = (html: string) => html.match(/<header[^>]*>.*<\/header>/)?.[0] ?? ''
+
+    vi.mocked(myEntryId).mockResolvedValueOnce('e1')
+    expect(header(await render('padel', 'e1'))).toMatch(/>vos</)
+
+    vi.mocked(myEntryId).mockResolvedValueOnce('e2')
+    const other = await render('padel', 'e1')
+    expect(header(other)).not.toMatch(/>vos</)
+    const rival = other.match(/<li[^>]*>(?:(?!<\/li>).)*Padel Dos(?:(?!<\/li>).)*<\/li>/)?.[0]
+    expect(rival).toMatch(/>vos</)
+  })
+
+  it('muestra los puntos de cada fecha', async () => {
+    expect(await render('padel')).toContain('Puntos por fecha: fecha 1, 10; fecha 2, 10')
+  })
+
+  it('quien no jugó este deporte tiene a mano las fechas', async () => {
+    const html = await render('padel', 'e3')
+
+    expect(linkWith(html, 'Ver las fechas')).toContain('href="/torneo/s1/padel/fechas"')
+  })
+})
+
+// Ajedrez (odd/tasks/mas-deportes.md, S3): ganadas y perdidas sin contar las tablas como derrotas,
+// y las tablas donde iba la diferencia (que sería un 1-0 contado como games).
+describe('Jugador del ajedrez: ganadas, perdidas y tablas', () => {
+  it('una tabla y una ganada: Partidas 1-0, Tablas 1, sin diferencia', async () => {
+    const { closedHistoryAll } = await import('@/db/read')
+    const fecha = (number: number, gamesA: number, gamesB: number): PlayedMatchday => ({
+      number,
+      sides: [side('e1'), side('e2')],
+      matches: [{ round: 1, fase: 'GRUPO', grupo: 1, sideA: side('e1'), sideB: side('e2'), sets: [{ gamesA, gamesB }] }],
+    })
+    vi.mocked(closedHistoryAll).mockResolvedValueOnce([fecha(1, 0, 0), fecha(2, 1, 0)])
+    const html = await render('ajedrez')
+
+    expect(html).toMatch(/>1-0<\/span><span[^>]*>Partidas</)
+    expect(html).toMatch(/>1<\/span><span[^>]*>Tablas</)
+    expect(html).not.toContain('Dif.')
+  })
+
+  it('pádel sigue con Partidos y su diferencia', async () => {
+    const html = await render('padel')
+    expect(html).toMatch(/>2-0<\/span><span[^>]*>Partidos</)
+    expect(html).toContain('Dif. games')
+  })
+
+  it('el cara a cara cuenta las tablas: ganadas-tablas-perdidas y las partidas jugadas', async () => {
+    const { closedHistoryAll } = await import('@/db/read')
+    const fecha = (number: number, gamesA: number, gamesB: number): PlayedMatchday => ({
+      number,
+      sides: [side('e1'), side('e2')],
+      matches: [{ round: 1, fase: 'GRUPO', grupo: 1, sideA: side('e1'), sideB: side('e2'), sets: [{ gamesA, gamesB }] }],
+    })
+    vi.mocked(closedHistoryAll).mockResolvedValueOnce([fecha(1, 0, 0), fecha(2, 1, 0)])
+    const html = await render('ajedrez')
+    const rival = html.match(/<li[^>]*>(?:(?!<\/li>).)*Padel Dos(?:(?!<\/li>).)*<\/li>/)?.[0]
+
+    expect(rival).toContain('2 partidas')
+    expect(rival).toMatch(/>1-1-0</)
+    expect(rival).toContain('1 ganadas, 1 tablas, 0 perdidas')
+  })
+
+  it('en pádel el cara a cara sigue siendo ganados-perdidos', async () => {
+    const rival = (await render('padel')).match(/<li[^>]*>(?:(?!<\/li>).)*Padel Dos(?:(?!<\/li>).)*<\/li>/)?.[0]
+    expect(rival).toContain('2 partidos')
+    expect(rival).toMatch(/>2-0</)
+    expect(rival).toContain('2 ganados, 0 perdidos')
+  })
+})
+
+// odd/tasks/amigos-faciles.md, S2: el control de amistad, arriba a la derecha, en la línea de Volver.
+describe('Jugador: la amistad con la persona del perfil', () => {
+  const header = (html: string) => html.match(/<header[^>]*>.*<\/header>/)?.[0] ?? ''
+  /** La fila de arriba del Hero: Volver y, a su derecha, el control. */
+  const filaDeArriba = (html: string) => header(html).match(/^<header[^>]*><div class="[^"]*">(.*?)<\/div><div/)?.[1] ?? ''
+
+  /** `e1` es "Padel Uno" con cuenta (`p1`); el que mira es `p0`, sin lugar en el torneo. */
+  async function conCuenta() {
+    const { seasonSquadMembersOf } = await import('@/db/read')
+    vi.mocked(seasonSquadMembersOf).mockResolvedValueOnce([
+      { id: 'e1', displayName: 'Padel Uno', playerId: 'p1' },
+      { id: 'e2', displayName: 'Padel Dos', playerId: null },
+      { id: 'e3', displayName: 'Jugador Fantasma', playerId: 'p3' },
+    ])
+  }
+
+  it('no son amigos: chip "Agregar" a la derecha de Volver, con el primer nombre', async () => {
+    const { friendshipWith } = await import('@/db/friends')
+    await conCuenta()
+    const html = await render('padel', 'e1')
+
+    expect(friendshipWith).toHaveBeenLastCalledWith(expect.anything(), 'p1')
+    const fila = filaDeArriba(html)
+    expect(fila).toMatch(/<a [^>]*href="\/torneo\/s1\/padel"[^>]*>.*Tabla<\/a>/)
+    expect(fila).toMatch(/<button[^>]*aria-label="Agregar a Padel como amigo"[^>]*>.*Agregar<\/button>/)
+  })
+
+  it('pedido enviado: chip "Enviado"', async () => {
+    const { friendshipWith } = await import('@/db/friends')
+    await conCuenta()
+    vi.mocked(friendshipWith).mockResolvedValueOnce({ kind: 'sent', friendshipId: 'f1' })
+    const fila = filaDeArriba(await render('padel', 'e1'))
+
+    expect(fila).toContain('Enviado')
+    expect(fila).not.toContain('Agregar')
+  })
+
+  it('él te pidió: la tarjeta blanca en el encabezado, sin chip', async () => {
+    const { friendshipWith } = await import('@/db/friends')
+    await conCuenta()
+    const dosDias = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000 - 60_000).toISOString()
+    vi.mocked(friendshipWith).mockResolvedValueOnce({ kind: 'received', friendshipId: 'f1', requestedAt: dosDias })
+    const html = await render('padel', 'e1')
+
+    expect(filaDeArriba(html)).not.toMatch(/Agregar|Enviado|Amigos/)
+    const tarjeta = header(html)
+    expect(tarjeta).toContain('Padel te pidió ser amigos')
+    expect(tarjeta).toContain('Hace 2 días')
+    expect(tarjeta).toMatch(/<button[^>]*>Aceptar<\/button>/)
+    expect(tarjeta).toContain('aria-label="Rechazar el pedido de Padel"')
+  })
+
+  it('ya son amigos: "Amigos ›" lleva al historial entre los dos', async () => {
+    const { friendshipWith } = await import('@/db/friends')
+    await conCuenta()
+    vi.mocked(friendshipWith).mockResolvedValueOnce({ kind: 'friends', friendshipId: 'f1' })
+    const fila = filaDeArriba(await render('padel', 'e1'))
+
+    expect(linkWith(fila, 'Amigos')).toContain('href="/amigos/p1?desde=torneo"')
+  })
+
+  it('en tu propio perfil no aparece', async () => {
+    const { myEntryId } = await import('@/db/read')
+    const { friendshipWith } = await import('@/db/friends')
+    await conCuenta()
+    vi.mocked(myEntryId).mockResolvedValueOnce('e1')
+    vi.mocked(friendshipWith).mockClear()
+    const html = await render('padel', 'e1')
+
+    expect(header(html)).not.toMatch(/Agregar|Enviado/)
+    expect(friendshipWith).not.toHaveBeenCalled()
+  })
+
+  it('en un lugar que nadie reclamó (sin cuenta) no aparece', async () => {
+    const { friendshipWith } = await import('@/db/friends')
+    vi.mocked(friendshipWith).mockClear()
+    const html = await render('padel', 'e2')
+
+    expect(header(html)).not.toMatch(/Agregar|Enviado/)
+    expect(friendshipWith).not.toHaveBeenCalled()
+    // Sin control, el Hero queda como siempre: Volver suelto.
+    expect(header(html)).toMatch(/^<header[^>]*><a /)
+  })
+
+  it('si la base dice que no hay amistad posible (null), no aparece', async () => {
+    const { friendshipWith } = await import('@/db/friends')
+    await conCuenta()
+    vi.mocked(friendshipWith).mockResolvedValueOnce(null)
+    expect(header(await render('padel', 'e1'))).not.toMatch(/Agregar|Enviado/)
+  })
+
+  // L13: quien borró su cuenta (0108) conserva el asiento y su `playerId`;
+  // `friendshipWith` da null para él y el perfil queda sin chip ni tarjeta.
+  it('un lugar cuya persona borró la cuenta: sin chip ni tarjeta, y el resto del perfil igual', async () => {
+    const { friendshipWith } = await import('@/db/friends')
+    await conCuenta()
+    vi.mocked(friendshipWith).mockResolvedValueOnce(null)
+    const html = await render('padel', 'e1')
+
+    expect(friendshipWith).toHaveBeenLastCalledWith(expect.anything(), 'p1')
+    expect(header(html)).not.toMatch(/Agregar|Enviado|Amigos|te pidió/)
+    expect(header(html)).toMatch(/^<header[^>]*><a /)
+    expect(html).toMatch(/<h1[^>]*>Padel Uno<\/h1>/)
+    expect(html).toContain('1° de 2, 20 puntos')
+    expect(html).toContain('Puntos por fecha: fecha 1, 10; fecha 2, 10')
+  })
+
+  it('también en el perfil de quien todavía no jugó este deporte', async () => {
+    await conCuenta()
+    const html = await render('padel', 'e3')
+
+    expect(html).toContain('Todavía no jugó Pádel')
+    expect(filaDeArriba(html)).toContain('aria-label="Agregar a Jugador como amigo"')
   })
 })

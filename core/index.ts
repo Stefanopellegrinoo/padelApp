@@ -49,9 +49,11 @@ export type {
   FirstFecha,
   MatchResult,
   SideStanding,
+  DayScoring,
   Award,
   AwardLine,
   RankingRow,
+  TeamPoints,
 } from './types'
 // `PHASE_ORDER` sale del barrel para su test estructural
 // (`db/match-phase.db.test.ts`): las seis fases están escritas también en el
@@ -81,6 +83,11 @@ export type { Duo } from './side'
 export type { DisciplineSeed } from './config'
 export { validateConfig, defaultConfig, disciplineProfile, effectiveMatchFormat, fichaSeed, pointsCountError, pointsErrors } from './config'
 
+//── El cupo de una fecha por link (odd/tasks/convocatorias.md) ──────────────
+// Lo valida `createMatchday`/`setSignupCap` (db/matchday.ts) y el stepper de
+// "Abrir fecha" con la misma función, para que digan lo mismo.
+export { MAX_SIGNUP_CAP, defaultSignupCap, signupCapError } from './signup'
+
 // ── Building a matchday ──────────────────────────────────────────────────────
 // `buildSides` (PR16, design PUNTO 5) is the Side-native entry point: with
 // `sideSize=2` it is `buildPairs`, que desde PR19 ya devuelve `Side[]` solo.
@@ -102,13 +109,44 @@ export { previousContext } from './history'
 // `usesSetsDiff` sale a la superficie porque el criterio lo comparten tres
 // lugares —la tabla, la frase del desempate de la fecha y la página de Reglas—
 // y eran tres copias de `setsToWin > 1`. Arreglar una sola las hacía discrepar.
-export { computeStandings, usesSetsDiff } from './standings'
+export { computeStandings, dayScoring, usesSetsDiff } from './standings'
 // `tallySets` sale ahora (plan-historial-entre-amigos-2a, tarea 1):
 // `db/friends.ts` necesita saber quién ganó un partido desde afuera de
 // `core/`, y esa regla ya vivía inline en `computeStandings` — mismo criterio
 // que `usesSetsDiff` arriba, se extrae en vez de copiarse.
 export { tallySets } from './standings'
 export { computeAwards } from './awards'
+
+//── Una fecha por ranking (bowling, S4): sin partidos, puestos compartidos ──
+// `db/matchday.ts` (cerrar) y la pantalla de la fecha (la tabla en vivo)
+// arman la misma tabla con `rankScores`; el torneo rápido también.
+export type { EntryScore, RankingTally } from './ranking-fecha'
+export {
+  rankScores,
+  computeRankingAwards,
+  rankingScoreError,
+  parseRankingScore,
+  rankingTallies,
+  MAX_RANKING_SCORE,
+} from './ranking-fecha'
+
+//── Una fecha por equipos (odd/tasks/equipos.md): dos equipos, un partido ────
+// `db/matchday.ts` arma los equipos con `splitTeams` y cierra con
+// `computeTeamAwards`; `close_matchday` (0136) verifica lo mismo en SQL.
+export type { Team, Teams, TeamResult, TeamScore } from './teams'
+export {
+  splitTeams,
+  computeTeamAwards,
+  teamTallies,
+  withPlayedLosses,
+  goalTotals,
+  playerGoalsCheck,
+  teamPointsOf,
+  teamPointsErrors,
+  teamGoalsError,
+  DEFAULT_TEAM_POINTS,
+  MAX_TEAM_GOALS,
+} from './teams'
 
 //── Formato sugerido y grupos de una fecha (REQ-D8-1, PR21) ─────────────────
 // `suggestFormat` es la salida real de W32 (decisión #3863): grupos + llave
@@ -235,8 +273,8 @@ export { rankingWithMovement } from './movement'
 
 // Counts only. The percentages are the screen's job, which also keeps the
 // divide-by-zero decision out of here.
-export type { PlayedMatchday, PartnerRecord, PlayerTally } from './playerstats'
-export { tallyPlayers, partnerRecords, bestPair } from './playerstats'
+export type { PlayedMatchday, PartnerRecord, PlayerTally, RivalRecord } from './playerstats'
+export { tallyPlayers, partnerRecords, bestPair, rivalRecords } from './playerstats'
 
 // ── Splitting a pool into pairs ──────────────────────────────────────────────
 // Dejó de ser interno el día que el torneo rápido (`app/rapido`) necesitó
@@ -250,9 +288,11 @@ export { tallyPlayers, partnerRecords, bestPair } from './playerstats'
 export { allMatchings } from './matchings'
 
 //── El registro de deportes: un deporte es dato, la familia de marcador es la estrategia ──
-export type { ScoringFamily, Range, SetsSport, GoalsSport, Sport, SportId, TournamentSport, Modality, TournamentFicha } from './sports'
+export type { ScoringFamily, Range, SetsSport, GoalsSport, ResultSport, Sport, SportId, SportIcono, SportTono, TournamentSport, Modality, TournamentFicha } from './sports'
 export {
   SPORTS,
+  RESULT_FORMAT,
+  SPORT_TONOS,
   SPORT_IDS,
   TOURNAMENT_SPORTS,
   MODALITY_ORDER,
@@ -268,6 +308,8 @@ export {
   sideWords,
   unitOf,
 } from './sports'
+// Aparte del bloque de arriba: lo trajo bowling (S4), sin tocar la lista del registro.
+export { isRankingSport, isTeamsSport, scoreCount } from './sports'
 
 // ── Un sorteo reproducible ───────────────────────────────────────────────────
 // Fisher-Yates con el `random` inyectado: `core/` no tiene `Math.random`.

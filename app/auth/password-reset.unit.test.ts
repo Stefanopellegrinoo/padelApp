@@ -110,9 +110,9 @@ describe('setNewPassword', () => {
   it('sin la sesión del link no cambia nada y manda a pedir otro', async () => {
     auth.getClaims.mockResolvedValue({ data: null, error: null })
 
-    const state = await setNewPassword(initial, form({ password: 'nueva123' }))
-
-    expect(state).toEqual({ error: 'El link venció. Pedí uno nuevo.' })
+    await expect(setNewPassword(initial, form({ password: 'nueva123' }))).rejects.toThrow(
+      'NEXT_REDIRECT /login/recuperar?error=link',
+    )
     expect(auth.updateUser).not.toHaveBeenCalled()
   })
 
@@ -124,9 +124,9 @@ describe('setNewPassword', () => {
   ])('quien entró %s no cambia la clave por acá', async (_, claims) => {
     auth.getClaims.mockResolvedValue(claims)
 
-    const state = await setNewPassword(initial, form({ password: 'nueva123' }))
-
-    expect(state).toEqual({ error: 'El link venció. Pedí uno nuevo.' })
+    await expect(setNewPassword(initial, form({ password: 'nueva123' }))).rejects.toThrow(
+      'NEXT_REDIRECT /login/recuperar?error=link',
+    )
     expect(auth.updateUser).not.toHaveBeenCalled()
   })
 

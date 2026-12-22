@@ -20,7 +20,8 @@ const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
 
 /** Lo que está mal en un mail que se va a usar para mandar algo, o `null`. */
 export function emailError(email: string): string | null {
-  return EMAIL.test(email) && email.length <= MAX_EMAIL_LENGTH ? null : 'Escribí un mail válido, con @ y dominio.'
+  // El largo primero: con un texto enorme la expresión regular tarda segundos.
+  return email.length <= MAX_EMAIL_LENGTH && EMAIL.test(email) ? null : 'Escribí un mail válido, con @ y dominio.'
 }
 
 /** Lo que está mal en una contraseña NUEVA (registro y recuperar), o `null`. */

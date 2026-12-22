@@ -163,7 +163,7 @@ export async function setNewPassword(_state: FormState, form: FormData): Promise
   if (invalid !== null) return { error: invalid }
 
   const supabase = await serverClient()
-  if ((await recoveryEmail(supabase)) === null) return { error: 'El link venció. Pedí uno nuevo.' }
+  if ((await recoveryEmail(supabase)) === null) redirect('/login/recuperar?error=link')
 
   const { error } = await supabase.auth.updateUser({ password })
   if (error?.code === 'same_password') return { error: 'Tiene que ser distinta de la que tenías.' }

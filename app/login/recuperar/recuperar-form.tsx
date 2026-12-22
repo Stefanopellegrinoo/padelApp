@@ -49,6 +49,8 @@ export default function RecuperarForm() {
                 type="email"
                 autoComplete="email"
                 value={email}
+                // Mientras sale el mail no cambia: "Listo" muestra a dónde se mandó.
+                readOnly={pending}
                 onChange={(event) => setEmail(event.target.value)}
                 className={campoClase(emailError !== null)}
               />

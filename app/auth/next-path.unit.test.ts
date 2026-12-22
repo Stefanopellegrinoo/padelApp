@@ -20,6 +20,7 @@ describe('safeNextPath', () => {
   it('rechaza el protocol-relative, que parece una ruta', () => {
     expect(safeNextPath('//el-atacante.com/robo')).toBe('/')
     expect(safeNextPath('//padel.invalid/x')).toBe('/')
+    expect(safeNextPath('/\\padel.invalid/x')).toBe('/')
   })
 
   // El mismo truco con barra invertida: el navegador normaliza `\` a `/`, así

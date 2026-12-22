@@ -13,8 +13,9 @@
  */
 export function safeNextPath(value: string | null | undefined): string {
   if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) return '/'
-  // Tabs y saltos de línea: el navegador los borra, y en el header del redirect son un error.
-  if (/[\x00-\x1f]/.test(value)) return '/'
+  // La barra invertida el navegador la lee como `/`. Tabs y saltos de línea los borra, y en el
+  // header del redirect son un error. Una ruta de esta app no lleva ninguno.
+  if (/[\x00-\x1f\\]/.test(value)) return '/'
   // Se resuelve como lo haría el navegador y se exige que no cambie de sitio:
   // así caen `//host` y también `/\host`, que el navegador normaliza a `//host`
   // y una comparación de prefijos deja pasar. Y que el path resuelto no empiece

@@ -17,6 +17,8 @@ export interface MiembroVM {
   vos: boolean
   /** Con la fecha cerrada, lo que cobró ("3 pts"); los invitados no tienen. */
   pts?: string
+  /** Lo que anotó ("2 goles", "1 punto"); sin nada anotado, no está. */
+  goles?: string
 }
 
 export interface EquiposVM {

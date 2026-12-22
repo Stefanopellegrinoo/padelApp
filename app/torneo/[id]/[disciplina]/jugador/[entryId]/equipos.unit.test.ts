@@ -47,6 +47,9 @@ const AWARDS = new Map<number, Award[]>([
   [3, [award('f2', 3)]],
 ])
 
+// Goles por jugador (odd/tasks/goles-por-jugador.md): por defecto, nadie anotó.
+const goles = vi.hoisted(() => ({ byMatchday: new Map<number, Map<string, number>>() }))
+
 vi.mock('@/db/server', () => ({ serverClient: async () => ({}) }))
 vi.mock('@/db/read', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/db/read')>()
@@ -69,6 +72,7 @@ vi.mock('@/db/read', async (importOriginal) => {
     myEntryId: async () => null,
     closedScoresOf: async () => new Map(),
     closedTeamResultsOf: async () => RESULTS,
+    closedPlayerGoalsOf: async () => goles.byMatchday,
   }
 })
 
@@ -115,5 +119,18 @@ describe('el perfil de fútbol cuenta los partidos de su equipo', () => {
 
   it('perder con 0 es un 0 en "Puntos por fecha"; sólo faltar es "no jugó"', async () => {
     expect(await render('f3')).toContain('Puntos por fecha: fecha 1, 0; fecha 2, 1; fecha 3, no jugó')
+  })
+})
+
+describe('el perfil de fútbol: sus goles', () => {
+  it('un dato "Goles" con la suma de las fechas; sin goles, nada', async () => {
+    goles.byMatchday = new Map([
+      [1, new Map([['f1', 1]])],
+      [2, new Map([['f1', 2]])],
+    ])
+    expect(dato(await render('f1'), 'Goles')).toBe('3')
+    expect(dato(await render('f2'), 'Goles')).toBeUndefined()
+    goles.byMatchday = new Map()
+    expect(dato(await render('f1'), 'Goles')).toBeUndefined()
   })
 })

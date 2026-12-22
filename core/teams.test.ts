@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   goalTotals,
+  playerGoalsCheck,
   DEFAULT_TEAM_POINTS,
   computeTeamAwards,
   splitTeams,
@@ -166,5 +167,38 @@ describe('goalTotals', () => {
       { entryId: 'b', goals: 2 },
     ])
     expect(goalTotals(new Map(), ['a'])).toEqual([])
+  })
+})
+
+describe('playerGoalsCheck: lo anotado contra el resultado', () => {
+  const teams = { A: ['a', 'b'], B: ['c'] }
+  const check = (goals: Array<[string, number]>, score = { A: 3, B: 1 }, unit = 'goles') =>
+    playerGoalsCheck(teams, score, new Map(goals), unit)
+
+  it('justo: ni sobra ni falta', () => {
+    expect(check([['a', 2], ['b', 1], ['c', 1]])).toEqual({ over: [], missing: [] })
+  })
+
+  it('si faltan, avisa por equipo y concuerda el número', () => {
+    expect(check([['a', 2]], { A: 3, B: 2 })).toEqual({
+      over: [],
+      missing: ['Falta anotar 1 gol del equipo A.', 'Faltan anotar 2 goles del equipo B.'],
+    })
+  })
+
+  it('si se pasa, lo dice como la base', () => {
+    expect(check([['a', 3], ['b', 1], ['c', 1]]).over).toEqual(['El equipo A hizo 3 goles: no puede haber más.'])
+    expect(check([['c', 2]]).over).toEqual(['El equipo B hizo 1 gol: no puede haber más.'])
+  })
+
+  it('en básquet habla de puntos', () => {
+    expect(check([['a', 4]], { A: 3, B: 1 }, 'puntos')).toEqual({
+      over: ['El equipo A hizo 3 puntos: no puede haber más.'],
+      missing: ['Falta anotar 1 punto del equipo B.'],
+    })
+  })
+
+  it('quien no está en los equipos no cuenta', () => {
+    expect(check([['z', 9]], { A: 0, B: 0 })).toEqual({ over: [], missing: [] })
   })
 })

@@ -86,6 +86,8 @@ const escena = vi.hoisted(() => ({
   // Fútbol por equipos (odd/tasks/equipos.md): los equipos armados y los goles.
   teams: { A: [] as string[], B: [] as string[] },
   teamScore: null as { A: number; B: number } | null,
+  playerGoals: new Map<string, number>(),
+  playerGoalsReads: 0,
 }))
 
 vi.mock('@/db/discipline', async (importOriginal) => {
@@ -214,6 +216,10 @@ vi.mock('@/db/read', async (importOriginal) => {
     pairLocksOf: async () => [],
     matchdayTeamsOf: async () => escena.teams,
     matchdayTeamScoreOf: async () => escena.teamScore,
+    matchdayPlayerGoalsOf: async () => {
+      escena.playerGoalsReads++
+      return escena.playerGoals
+    },
     matchdayDetail: async () => ({
       matchday: matchdaySummary(),
       sides: escena.sides,
@@ -1618,6 +1624,7 @@ describe('una fecha por equipos (odd/tasks/equipos.md)', () => {
     escena.guestEntries = []
     escena.teams = { A: [], B: [] }
     escena.teamScore = null
+    escena.playerGoals = new Map()
   })
 
   describe('en armado, quien organiza', () => {
@@ -1747,6 +1754,56 @@ describe('una fecha por equipos (odd/tasks/equipos.md)', () => {
       const html = await render()
       expect(html).toContain('aria-label="Goles del equipo A"')
       expect(html).not.toContain('Cerrar la fecha')
+    })
+  })
+
+  describe('goles por jugador (odd/tasks/goles-por-jugador.md)', () => {
+    function conGoles(status: 'OPEN' | 'CLOSED' = 'OPEN') {
+      fecha(status)
+      escena.teams = armados()
+      escena.guestEntries = [{ id: 'g1', displayName: 'Tío', seedPosition: 0 }]
+      escena.teamScore = { A: 5, B: 3 }
+      escena.playerGoals = new Map([['e1', 2], ['g1', 1]])
+    }
+    const plano = async () => (await render()).replaceAll('<!-- -->', '')
+
+    it('en juego con resultado: la tarjeta, y los goles al lado del nombre', async () => {
+      conGoles()
+      const html = await plano()
+      expect(html).toContain('¿Quién hizo los goles?')
+      expect(html).toContain('Guardar goles')
+      expect(html.indexOf('Guardar resultado')).toBeLessThan(html.indexOf('¿Quién hizo los goles?'))
+      expect(html).toContain('2 goles')
+      expect(html).toContain('invitado, 1 gol')
+    })
+
+    it('sin resultado guardado no hay tarjeta', async () => {
+      conGoles()
+      escena.teamScore = null
+      escena.playerGoals = new Map()
+      expect(await plano()).not.toContain('¿Quién hizo')
+    })
+
+    it('quien no puede cargar ve los goles, sin campos', async () => {
+      conGoles()
+      escena.isAdmin = false
+      const html = await plano()
+      expect(html).toContain('2 goles')
+      expect(html).not.toContain('¿Quién hizo')
+      expect(html).not.toContain('Guardar goles')
+    })
+
+    it('cerrada: los goles al lado del nombre, sin tarjeta', async () => {
+      conGoles('CLOSED')
+      const html = await plano()
+      expect(html).toContain('2 goles')
+      expect(html).not.toContain('¿Quién hizo')
+    })
+
+    it('una fecha de otro formato no lee goles', async () => {
+      escena.playerGoalsReads = 0
+      await render()
+      expect(escena.playerGoalsReads).toBe(0)
     })
   })
 

@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WriteResult } from './actions'
 import type { SeatVM } from './armado-state'
 import { CierreFecha } from './carga'
-import { ArmadoEquipos, ResultadoEquipos } from './equipos'
+import { ArmadoEquipos, Equipos, GolesPorJugador, ResultadoEquipos } from './equipos'
 import type { EquiposVM } from './equipos-state'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -24,6 +24,7 @@ const acciones = vi.hoisted(() => ({
   confirmMatchday: vi.fn(),
   toggleAttendance: vi.fn(),
   saveTheTeamScore: vi.fn(),
+  saveThePlayerGoals: vi.fn(),
   cancelTheMatchday: vi.fn(),
   closeTheMatchday: vi.fn(),
   redraftTheMatchday: vi.fn(),
@@ -269,5 +270,152 @@ describe('cerrar la fecha', () => {
     await cierre(0)
     await tocar(boton('Volver al armado'))
     expect(host.textContent).toContain('El resultado cargado se guarda.')
+  })
+})
+
+describe('quién hizo los goles', () => {
+  async function tarjeta({
+    score = { A: 3, B: 1 },
+    saved = {} as Record<string, number>,
+    unit = 'goles',
+    equipos = ARMADOS,
+  } = {}): Promise<void> {
+    await act(async () => {
+      root.render(
+        createElement(GolesPorJugador, { seasonId: 's1', matchdayId: 'm1', matchdayNumber: 3, equipos, score, unit, saved }),
+      )
+    })
+  }
+  const grupo = (nombre: string, unit = 'Goles') => host.querySelector(`[aria-label="${unit} de ${nombre}"]`) as HTMLElement
+  const paso = (nombre: string, signo: '+' | '−') =>
+    [...grupo(nombre).querySelectorAll('button')].find((b) => b.textContent === signo) as HTMLButtonElement
+  const valor = (nombre: string) => [...grupo(nombre).querySelectorAll('span')].at(-1)?.textContent
+  const campo = (nombre: string) => host.querySelector(`input[aria-label="Puntos de ${nombre}"]`) as HTMLInputElement
+  const alerta = () => host.querySelector('[role="alert"]')?.textContent
+
+  it('en fútbol: título, "Opcional", los dos equipos (invitado incluido) con lo ya anotado', async () => {
+    await tarjeta({ saved: { a: 2 } })
+    expect(host.querySelector('h2')?.textContent).toBe('¿Quién hizo los goles?')
+    expect(host.textContent).toContain('Opcional')
+    expect([...host.querySelectorAll('h3')].map((h3) => h3.textContent)).toEqual(['Equipo A', 'Equipo B'])
+    expect(valor('Jugador a')).toBe('2')
+    expect(valor('Tío')).toBe('0')
+    expect(valor('Jugador c')).toBe('0')
+  })
+
+  it('avisa lo que falta y deja guardar; manda sólo los que hicieron', async () => {
+    await tarjeta({ saved: { a: 1 } })
+    await tocar(paso('Tío', '+'))
+    expect(host.textContent).toContain('Falta anotar 1 gol del equipo A.')
+    expect(host.textContent).toContain('Falta anotar 1 gol del equipo B.')
+    expect(boton('Guardar goles')?.disabled).toBe(false)
+    await tocar(boton('Guardar goles'))
+    expect(acciones.saveThePlayerGoals).toHaveBeenCalledWith('s1', 3, 'm1', { a: 1, g: 1 })
+    expect(host.textContent).toContain('Guardado')
+  })
+
+  it('sin nada anotado no avisa: es opcional', async () => {
+    await tarjeta()
+    expect(host.textContent).not.toMatch(/Faltan? anotar/)
+    await tocar(paso('Jugador a', '+'))
+    expect(host.textContent).toContain('Faltan anotar 2 goles del equipo A.')
+  })
+
+  it('− y + dicen de quién son, y el número nuevo se anuncia', async () => {
+    await tarjeta()
+    expect(paso('Jugador a', '+').getAttribute('aria-label')).toBe('Más Goles de Jugador a')
+    expect(paso('Jugador a', '−').getAttribute('aria-label')).toBe('Menos Goles de Jugador a')
+    expect(grupo('Jugador a').querySelector('[aria-live="polite"]')?.textContent).toBe('0')
+  })
+
+  it('si se pasa del resultado, lo dice y no guarda', async () => {
+    await tarjeta({ saved: { b: 1 } })
+    await tocar(paso('Jugador c', '+'))
+    expect(alerta()).toBe('El equipo B hizo 1 gol: no puede haber más.')
+    expect(boton('Guardar goles')?.disabled).toBe(true)
+    await tocar(boton('Guardar goles'))
+    expect(acciones.saveThePlayerGoals).not.toHaveBeenCalled()
+  })
+
+  it('con otro resultado, el tope y los avisos son los nuevos', async () => {
+    await tarjeta({ saved: { a: 3 } })
+    expect(host.textContent).not.toContain('del equipo A.')
+    await tarjeta({ saved: { a: 3 }, score: { A: 5, B: 1 } })
+    expect(host.textContent).toContain('Faltan anotar 2 goles del equipo A.')
+    await tarjeta({ saved: { a: 3 }, score: { A: 2, B: 1 } })
+    expect(alerta()).toBe('El equipo A hizo 2 goles: no puede haber más.')
+  })
+
+  it('un refresco no pisa lo que se está cargando, y sí actualiza lo demás', async () => {
+    await tarjeta()
+    await tocar(paso('Jugador a', '+'))
+    await tarjeta({ saved: { b: 1 } })
+    expect(valor('Jugador a')).toBe('1')
+    expect(valor('Jugador b')).toBe('1')
+  })
+
+  it('después de guardar, manda lo que llegue de la base', async () => {
+    await tarjeta()
+    await tocar(paso('Jugador a', '+'))
+    await tocar(boton('Guardar goles'))
+    await tarjeta({ saved: { a: 2 } })
+    expect(valor('Jugador a')).toBe('2')
+  })
+
+  it('el rechazo de la base queda a la vista, tal cual, y no sobrevive a otro resultado', async () => {
+    acciones.saveThePlayerGoals.mockResolvedValueOnce({ ok: false, error: 'Sólo se anota con una fecha por equipos en juego.' })
+    await tarjeta()
+    await tocar(boton('Guardar goles'))
+    expect(alerta()).toBe('Sólo se anota con una fecha por equipos en juego.')
+    expect(host.textContent).not.toContain('Guardado')
+    await tarjeta({ score: { A: 4, B: 1 } })
+    expect(alerta()).toBeUndefined()
+  })
+
+  it('sin red, el aviso de siempre y lo cargado queda', async () => {
+    acciones.saveThePlayerGoals.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    await tarjeta()
+    await tocar(paso('Jugador a', '+'))
+    await tocar(boton('Guardar goles'))
+    expect(alerta()).toBe('Sin conexión. Probá de nuevo.')
+    expect(valor('Jugador a')).toBe('1')
+  })
+
+  it('en básquet: campos numéricos de 16 px o más y 44 px de alto, "Guardar puntos"', async () => {
+    await tarjeta({ unit: 'puntos', score: { A: 40, B: 30 }, saved: { a: 12 } })
+    expect(host.querySelector('h2')?.textContent).toBe('¿Quién hizo los puntos?')
+    expect(campo('Jugador a').value).toBe('12')
+    expect(campo('Jugador b').value).toBe('')
+    expect(campo('Jugador a').getAttribute('inputmode')).toBe('numeric')
+    expect(campo('Jugador a').className).toMatch(/h-\[(4[4-9]|[5-9]\d)px\]/)
+    expect(campo('Jugador a').className).toMatch(/text-\[(1[6-9]|[2-9]\d)px\]/)
+    await tipear(campo('Jugador b'), '30')
+    await tocar(boton('Guardar puntos'))
+    expect(acciones.saveThePlayerGoals).toHaveBeenCalledWith('s1', 3, 'm1', { a: 12, b: 30 })
+  })
+
+  it('en básquet, algo que no es un número no se guarda', async () => {
+    await tarjeta({ unit: 'puntos' })
+    await tipear(campo('Jugador a'), 'x')
+    expect(alerta()).toBe('Sólo números.')
+    expect(boton('Guardar puntos')?.disabled).toBe(true)
+  })
+})
+
+describe('los goles junto al nombre', () => {
+  it('cada quien los dice debajo del nombre; el invitado, junto a "invitado"; sin goles, como antes', async () => {
+    await act(async () => {
+      root.render(
+        createElement(Equipos, {
+          equipos: {
+            A: [{ ...miembro('a'), goles: '2 goles' }, { ...miembro('g', true), goles: '1 gol' }],
+            B: [miembro('b')],
+          },
+        }),
+      )
+    })
+    expect(columna('A').textContent).toContain('Jugador a2 goles')
+    expect(columna('A').textContent).toContain('invitado, 1 gol')
+    expect(columna('B').textContent).toBe('Equipo B1Jugador b')
   })
 })

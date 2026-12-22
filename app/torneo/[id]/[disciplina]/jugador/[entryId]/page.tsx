@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { notFound } from 'next/navigation'
 import {
   computeRanking,
+  goalTotals,
   partnerRecords,
   rankingTallies,
   rivalRecords,
@@ -24,6 +25,7 @@ import {
 import {
   awardsOf,
   closedHistoryAll,
+  closedPlayerGoalsOf,
   closedScoresOf,
   closedTeamResultsOf,
   entriesOf,
@@ -288,7 +290,7 @@ export default async function JugadorPage({ params, searchParams }: PageProps) {
   const byPins = discipline.formatoDefault.kind === 'RANKING'
   // Fútbol y básquet (odd/tasks/equipos.md): sin partidos guardados; el récord sale del resultado de su equipo.
   const byTeams = discipline.formatoDefault.kind === 'TEAMS'
-  const [squad, entries, history, paidAwards, viewerEntryId, scoresByMatchday, teamResults] = await Promise.all([
+  const [squad, entries, history, paidAwards, viewerEntryId, scoresByMatchday, teamResults, playerGoals] = await Promise.all([
     seasonSquadMembersOf(supabase, seasonId),
     entriesOf(supabase, seasonId, discipline.id),
     closedHistoryAll(supabase, seasonId, discipline.id),
@@ -296,6 +298,7 @@ export default async function JugadorPage({ params, searchParams }: PageProps) {
     myEntryId(supabase, seasonId),
     byPins ? closedScoresOf(supabase, discipline.id) : Promise.resolve(new Map<number, Map<EntryId, number>>()),
     byTeams ? closedTeamResultsOf(supabase, discipline.id) : Promise.resolve(new Map<number, TeamResult>()),
+    byTeams ? closedPlayerGoalsOf(supabase, discipline.id) : Promise.resolve(new Map<number, Map<EntryId, number>>()),
   ])
 
   // La identidad se resuelve con el plantel de LA TEMPORADA (C11, verify
@@ -408,6 +411,7 @@ export default async function JugadorPage({ params, searchParams }: PageProps) {
     .sort((a, b) => jugadosContra(b) - jugadosContra(a) || b.won - b.lost - (a.won - a.lost))
 
   const isMe = entryId === viewerEntryId
+  const goals = goalTotals(playerGoals, [entryId])[0]?.goals
   const pins = rankingTallies(scoresByMatchday, [entryId])[0]
   const fechasJugadas = byPins ? (pins?.played ?? 0) : tally.matchdaysPlayed
   const amistad = controlDeAmistad(friendship, member.playerId, entry.displayName)
@@ -457,6 +461,7 @@ export default async function JugadorPage({ params, searchParams }: PageProps) {
             <Dato label="Perdidos" value={matchesLost - tally.matchesDrawn} />
             <Dato label="Efectividad" value={`${efectividad}%`} />
             <Dato label={`Dif. ${unit}`} value={formatSigned(difGames)} />
+            {goals !== undefined && <Dato label={unit === 'puntos' ? 'Puntos anotados' : 'Goles'} value={goals} />}
           </>
         ) : partidas ? (
           <>

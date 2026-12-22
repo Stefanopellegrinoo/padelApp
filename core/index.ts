@@ -140,6 +140,7 @@ export {
   teamTallies,
   withPlayedLosses,
   goalTotals,
+  playerGoalsCheck,
   teamPointsOf,
   teamPointsErrors,
   teamGoalsError,

@@ -1,7 +1,8 @@
 'use client'
 
 import { useOptimistic, useState, useTransition } from 'react'
-import type { Team } from '@/core'
+import { MAX_TEAM_GOALS, playerGoalsCheck, type Team, type TeamScore } from '@/core'
+import { Stepper } from '@/app/stepper'
 import { Avatar } from '@/app/ui/avatar'
 import { button } from '@/app/ui/button'
 import { Vos } from '@/app/torneo/[id]/[disciplina]/jugador/piezas'
@@ -11,6 +12,7 @@ import {
   moveToTheOtherTeam,
   proposeTheTeams,
   removeTheTeamGuest,
+  saveThePlayerGoals,
   saveTheTeamScore,
   toggleAttendance,
   type WriteResult,
@@ -67,7 +69,11 @@ export function Equipos({
                     <span className="truncate">{miembro.name}</span>
                     {miembro.vos && <Vos />}
                   </span>
-                  {miembro.guest && <span className="text-[13px] text-muted">invitado</span>}
+                  {(miembro.guest || miembro.goles !== undefined) && (
+                    <span className="text-[13px] text-muted">
+                      {[miembro.guest ? 'invitado' : undefined, miembro.goles].filter(Boolean).join(', ')}
+                    </span>
+                  )}
                 </span>
               )
               return (
@@ -360,5 +366,164 @@ export function ResultadoEquipos({
         </p>
       )}
     </div>
+  )
+}
+
+/**
+ * "¿Quién hizo los goles?" (odd/tasks/goles-por-jugador.md): opcional, con el
+ * resultado ya guardado. Faltar sólo avisa; pasarse no deja guardar. En
+ * básquet se va de a decenas: campo numérico en vez de `Stepper`.
+ */
+export function GolesPorJugador({
+  seasonId,
+  matchdayId,
+  matchdayNumber,
+  equipos,
+  score,
+  unit,
+  saved,
+}: {
+  seasonId: string
+  matchdayId: string
+  matchdayNumber: number
+  equipos: EquiposVM
+  score: TeamScore
+  unit: string
+  /** Lo ya guardado, por jugador. */
+  saved: Record<string, number>
+}) {
+  // Sólo lo tocado y sin guardar: el resto sigue a lo que llegue del servidor.
+  const [draft, setDraft] = useState<Record<string, string>>({})
+  const [estado, setEstado] = useState<Estado>({ kind: 'idle' })
+  const [errorFor, setErrorFor] = useState('')
+  const [pending, startTransition] = useTransition()
+
+  const jugadores = [...equipos.A, ...equipos.B]
+  const textOf = (entryId: string) => draft[entryId] ?? String(saved[entryId] ?? '')
+  const goals = new Map<string, number>()
+  let problema: string | null = null
+  for (const { entryId } of jugadores) {
+    const leido = leerGoles(textOf(entryId))
+    if (leido === null) continue
+    if ('error' in leido) problema = leido.error
+    else if (leido.goals > 0) goals.set(entryId, leido.goals)
+  }
+  const ids = { A: equipos.A.map((m) => m.entryId), B: equipos.B.map((m) => m.entryId) }
+  const { over, missing } = playerGoalsCheck(ids, score, goals, unit)
+  const errores = problema === null ? over : [problema]
+  const titulo = `${unit.charAt(0).toUpperCase()}${unit.slice(1)}`
+  const resultado = `${score.A}-${score.B}`
+
+  const cargar = (entryId: string, value: string) => {
+    setDraft((current) => ({ ...current, [entryId]: value }))
+    setEstado({ kind: 'idle' })
+  }
+
+  const guardar = () => {
+    const sent = draft
+    setEstado({ kind: 'idle' })
+    startTransition(async () => {
+      const result: WriteResult = await saveThePlayerGoals(
+        seasonId,
+        matchdayNumber,
+        matchdayId,
+        Object.fromEntries(goals),
+      ).catch((falla: unknown) => ({ ok: false as const, error: mensajeDeFalla(falla) }))
+      startTransition(() => {
+        setErrorFor(resultado)
+        setEstado(result.ok ? { kind: 'saved' } : { kind: 'error', message: result.error })
+        // Lo guardado vuelve a mandar el servidor; lo tocado mientras tanto queda.
+        if (result.ok) {
+          setDraft((current) => Object.fromEntries(Object.entries(current).filter(([id, value]) => sent[id] !== value)))
+        }
+      })
+    })
+  }
+
+  return (
+    <section className="flex flex-col gap-3">
+      <div className="flex items-baseline justify-between gap-2">
+        <h2 className="font-titulo text-[20px]">{`¿Quién hizo los ${unit}?`}</h2>
+        <span className="shrink-0 text-[14px] text-muted">Opcional</span>
+      </div>
+      {(['A', 'B'] as const).map((team) => (
+        <div key={team} className="rounded-tile bg-surface p-3">
+          <h3 className="font-titulo text-[18px]">{`Equipo ${team}`}</h3>
+          <ul>
+            {equipos[team].map((miembro) => {
+              const label = `${titulo} de ${miembro.name}`
+              const nombre = (
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="text-[16px] font-semibold [overflow-wrap:anywhere]">{miembro.name}</span>
+                  {miembro.guest && <span className="text-[13px] text-muted">invitado</span>}
+                </span>
+              )
+              const fila = 'flex min-h-[56px] items-center gap-2 py-1.5'
+              return (
+                <li key={miembro.entryId} className="border-t border-line first:border-t-0">
+                  {unit === 'puntos' ? (
+                    <label className={fila}>
+                      {nombre}
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        autoComplete="off"
+                        maxLength={3}
+                        value={textOf(miembro.entryId)}
+                        placeholder="0"
+                        aria-label={label}
+                        onChange={(event) => cargar(miembro.entryId, event.target.value)}
+                        className="font-cond h-[48px] w-[88px] shrink-0 rounded-btn border-[1.5px] border-line bg-surface-2 px-3 text-right text-[28px] text-text placeholder:text-muted"
+                      />
+                    </label>
+                  ) : (
+                    <div role="group" aria-label={label} className={fila}>
+                      {nombre}
+                      <Stepper
+                        value={goals.get(miembro.entryId) ?? 0}
+                        min={0}
+                        max={MAX_TEAM_GOALS}
+                        label={label}
+                        onChange={(next) => cargar(miembro.entryId, String(next))}
+                      />
+                    </div>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      ))}
+      {errores.map((error) => (
+        <p key={error} role="alert" className={ALERTA}>
+          {error}
+        </p>
+      ))}
+      {/* Es opcional: sin nada anotado no falta nada. */}
+      {problema === null &&
+        goals.size > 0 &&
+        missing.map((aviso) => (
+          <p key={aviso} className="rounded-btn bg-warn-bg px-3 py-2.5 text-[15px] font-semibold">
+            {aviso}
+          </p>
+        ))}
+      <button
+        type="button"
+        disabled={errores.length > 0 || pending}
+        onClick={guardar}
+        className={button('primary', { full: true })}
+      >
+        {`Guardar ${unit}`}
+      </button>
+      <p aria-live="polite" className="text-center text-[14px] font-semibold text-muted">
+        {pending ? 'Guardando…' : estado.kind === 'saved' ? 'Guardado' : ''}
+      </p>
+      {estado.kind === 'error' && errorFor === resultado && (
+        <p role="alert" className={ALERTA}>
+          {estado.message}
+        </p>
+      )}
+    </section>
   )
 }

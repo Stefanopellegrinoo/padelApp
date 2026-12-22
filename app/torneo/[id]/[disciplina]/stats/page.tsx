@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import {
   bestPair,
+  goalTotals,
   partnerRecords,
   rankingTallies,
   rankingWithMovement,
@@ -25,6 +26,7 @@ import { disciplineConfig } from '@/db/discipline'
 import {
   awardsOf,
   closedHistoryAll,
+  closedPlayerGoalsOf,
   closedScoresOf,
   closedTeamResultsOf,
   entriesOf,
@@ -222,7 +224,7 @@ function FilaDestacada({
   gente,
 }: {
   entryId: EntryId
-  label: string
+  label?: string
   value: ReactNode
   gente: Gente
 }) {
@@ -241,7 +243,7 @@ function FilaDestacada({
           </Link>
           {isMe && <Vos />}
         </span>
-        <span className={rowMeta}>{label}</span>
+        {label !== undefined && <span className={rowMeta}>{label}</span>}
       </span>
       {value}
     </li>
@@ -430,7 +432,7 @@ export default async function StatsPage({ params, searchParams }: PageProps) {
   const ranking = discipline.formatoDefault.kind === 'RANKING'
   // Fútbol y básquet (odd/tasks/equipos.md): sin partidos guardados; cada fecha es el partido de los dos equipos.
   const byTeams = discipline.formatoDefault.kind === 'TEAMS'
-  const [entries, history, paidAwards, viewerEntryId, { fixedTeams }, scoresByMatchday, teamResults] = await Promise.all([
+  const [entries, history, paidAwards, viewerEntryId, { fixedTeams }, scoresByMatchday, teamResults, playerGoals] = await Promise.all([
     entriesOf(supabase, seasonId, discipline.id),
     closedHistoryAll(supabase, seasonId, discipline.id),
     awardsOf(supabase, seasonId, discipline.id),
@@ -438,6 +440,7 @@ export default async function StatsPage({ params, searchParams }: PageProps) {
     disciplineConfig(supabase, discipline.id),
     ranking ? closedScoresOf(supabase, discipline.id) : Promise.resolve(new Map<number, Map<EntryId, number>>()),
     byTeams ? closedTeamResultsOf(supabase, discipline.id) : Promise.resolve(new Map<number, TeamResult>()),
+    byTeams ? closedPlayerGoalsOf(supabase, discipline.id) : Promise.resolve(new Map<number, Map<EntryId, number>>()),
   ])
   const awardsByMatchday = byTeams ? withPlayedLosses(paidAwards, teamResults) : paidAwards
   const { config } = discipline
@@ -494,6 +497,8 @@ export default async function StatsPage({ params, searchParams }: PageProps) {
     .sort((a, b) => a.seedPosition - b.seedPosition)
     .map((entry) => entry.id)
   const squadSet = new Set(squad)
+  const scorers = goalTotals(playerGoals, squad)
+  const myGoals = scorers.find((scorer) => scorer.entryId === viewerEntryId)?.goals
 
   // ── Del torneo ──────────────────────────────────────────────────────────
   const teamScores = [...teamResults.values()].map((result) => result.score)
@@ -668,6 +673,26 @@ export default async function StatsPage({ params, searchParams }: PageProps) {
             </Seccion>
           )}
 
+          {scorers.length > 0 && (
+            <Seccion title={unit === 'puntos' ? 'Más puntos' : 'Goleadores'}>
+              <ul>
+                {scorers.map((scorer) => (
+                  <FilaDestacada
+                    key={scorer.entryId}
+                    entryId={scorer.entryId}
+                    gente={gente}
+                    value={
+                      <span className="font-cond shrink-0 text-[34px] text-sport">
+                        {scorer.goals}
+                        <span className="sr-only"> {unit}</span>
+                      </span>
+                    }
+                  />
+                ))}
+              </ul>
+            </Seccion>
+          )}
+
           {!ranking && <Barras title="% de partidos ganados" rows={winPctRows} gente={gente} />}
           <Barras title="Presentismo" rows={presentismoRows} gente={gente} />
           {showPairs && <Duplas best={best} rest={restPairs} gente={gente} />}
@@ -708,6 +733,7 @@ export default async function StatsPage({ params, searchParams }: PageProps) {
                 )}
               </>
             )}
+            {myGoals !== undefined && <Dato label={unit === 'puntos' ? 'Puntos anotados' : 'Goles'} value={myGoals} />}
             <Dato
               label="Mejor fecha"
               value={myBestMatchday ?? '—'}

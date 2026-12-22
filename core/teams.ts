@@ -1,4 +1,5 @@
 import type { PlayerTally } from './playerstats'
+import { scoreCount } from './sports'
 import type { Award, EntryId, SeasonConfig, TeamPoints } from './types'
 
 /**
@@ -136,6 +137,27 @@ export function teamTallies(results: readonly TeamResult[], squad: readonly Entr
     }
   }
   return [...tallies.values()]
+}
+
+/**
+ * Lo anotado por jugador contra el resultado, en las palabras de la pantalla:
+ * `over` impide guardar (0138 dice lo mismo en la base), `missing` sólo avisa
+ * (goles en contra, o nadie se acuerda).
+ */
+export function playerGoalsCheck(
+  teams: Teams,
+  score: TeamScore,
+  goals: ReadonlyMap<EntryId, number>,
+  unit: string,
+): { over: string[]; missing: string[] } {
+  const over: string[] = []
+  const missing: string[] = []
+  for (const team of ['A', 'B'] as const) {
+    const left = score[team] - teams[team].reduce((sum, entryId) => sum + (goals.get(entryId) ?? 0), 0)
+    if (left < 0) over.push(`El equipo ${team} hizo ${scoreCount(score[team], unit)}: no puede haber más.`)
+    if (left > 0) missing.push(`${left === 1 ? 'Falta' : 'Faltan'} anotar ${scoreCount(left, unit)} del equipo ${team}.`)
+  }
+  return { over, missing }
 }
 
 /**

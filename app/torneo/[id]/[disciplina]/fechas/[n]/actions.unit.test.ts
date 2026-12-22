@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { EdgeError } from '@/db/errors'
-import { setMyAttendance } from '@/db/matchday'
+import { savePlayerGoals, setMyAttendance } from '@/db/matchday'
 import { notifyIfFull, savePushSubscription } from '@/db/push'
 
 /**
@@ -12,10 +12,10 @@ vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 vi.mock('next/navigation', () => ({ redirect: vi.fn() }))
 const supabase = {}
 vi.mock('@/db/server', () => ({ serverClient: async () => supabase }))
-vi.mock('@/db/matchday', () => ({ setMyAttendance: vi.fn() }))
+vi.mock('@/db/matchday', () => ({ setMyAttendance: vi.fn(), savePlayerGoals: vi.fn() }))
 vi.mock('@/db/push', () => ({ notifyIfFull: vi.fn(), savePushSubscription: vi.fn() }))
 
-const { setMySignup, subscribeToFullNotice } = await import('./actions')
+const { saveThePlayerGoals, setMySignup, subscribeToFullNotice } = await import('./actions')
 const { revalidatePath } = await import('next/cache')
 
 beforeEach(() => {
@@ -61,5 +61,22 @@ describe('subscribeToFullNotice', () => {
   it('si no se puede guardar, devuelve el motivo', async () => {
     vi.mocked(savePushSubscription).mockRejectedValueOnce(new EdgeError('No pudimos activar el aviso.'))
     expect(await subscribeToFullNotice(sub)).toEqual({ ok: false, error: 'No pudimos activar el aviso.' })
+  })
+})
+
+describe('saveThePlayerGoals', () => {
+  it('manda todos juntos a la base y revalida la temporada', async () => {
+    expect(await saveThePlayerGoals('s1', 3, 'm5', { a: 2, b: 1 })).toEqual({ ok: true })
+    expect(savePlayerGoals).toHaveBeenCalledWith(supabase, 'm5', new Map([['a', 2], ['b', 1]]))
+    expect(revalidatePath).toHaveBeenCalledWith('/torneo/s1', 'layout')
+  })
+
+  it('el rechazo de la base vuelve tal cual', async () => {
+    vi.mocked(savePlayerGoals).mockRejectedValueOnce(new EdgeError('Falta cargar el resultado de los equipos.'))
+    expect(await saveThePlayerGoals('s1', 3, 'm5', {})).toEqual({
+      ok: false,
+      error: 'Falta cargar el resultado de los equipos.',
+    })
+    expect(revalidatePath).not.toHaveBeenCalled()
   })
 })

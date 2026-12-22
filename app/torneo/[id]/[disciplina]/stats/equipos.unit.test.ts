@@ -10,6 +10,7 @@ import type { DisciplineHeader, EntryRow } from '@/db/read'
  */
 
 const D_FUTBOL = 'd-futbol' as DisciplineId
+const deporte = vi.hoisted(() => ({ kind: 'FUTBOL' as 'FUTBOL' | 'BASQUET' }))
 const SEED = fichaSeed('FUTBOL', 10, 'INDIVIDUAL')
 
 const viewer = vi.hoisted(() => ({ entryId: null as string | null }))
@@ -48,6 +49,9 @@ const AWARDS = new Map<number, Award[]>([
   [3, [award('f2', 3)]],
 ])
 
+// Goles por jugador (odd/tasks/goles-por-jugador.md): por defecto, nadie anotó.
+const goles = vi.hoisted(() => ({ byMatchday: new Map<number, Map<string, number>>() }))
+
 vi.mock('@/db/server', () => ({ serverClient: async () => ({}) }))
 vi.mock('@/db/discipline', () => ({ disciplineConfig: async () => ({ fixedTeams: false }) }))
 vi.mock('@/db/read', async (importOriginal) => {
@@ -62,7 +66,7 @@ vi.mock('@/db/read', async (importOriginal) => {
       isAdmin: false,
       playersCanScore: false,
       inviteToken: null,
-      disciplines: HEADER,
+      disciplines: HEADER.map((discipline) => ({ ...discipline, kind: deporte.kind })),
     }),
     myEntryId: async () => viewer.entryId,
     entriesOf: async () => SQUAD,
@@ -70,6 +74,7 @@ vi.mock('@/db/read', async (importOriginal) => {
     awardsOf: async () => AWARDS,
     closedScoresOf: async () => new Map(),
     closedTeamResultsOf: async () => RESULTS,
+    closedPlayerGoalsOf: async () => goles.byMatchday,
   }
 })
 
@@ -77,7 +82,7 @@ async function render(tab?: string): Promise<string> {
   const { default: StatsPage } = await import('./page')
   return renderToStaticMarkup(
     await StatsPage({
-      params: Promise.resolve({ id: 's1', disciplina: 'futbol' }),
+      params: Promise.resolve({ id: 's1', disciplina: deporte.kind.toLowerCase() }),
       searchParams: Promise.resolve(tab === undefined ? {} : { tab }),
     }),
   )
@@ -127,5 +132,54 @@ describe('Stats de fútbol cuenta los partidos de los equipos', () => {
   it('General: sin "Racha más larga", que contaría un empate como fecha ganada', async () => {
     viewer.entryId = null
     expect(await render()).not.toContain('Racha más larga')
+  })
+})
+
+describe('Stats de fútbol: los goles de cada uno', () => {
+  // `g` es un invitado: no entra en la temporada.
+  const anotados = () =>
+    new Map([
+      [1, new Map([['f1', 1], ['f2', 2], ['g', 4]])],
+      [2, new Map([['f1', 2], ['f3', 1]])],
+    ])
+  const seccion = (html: string, title: string) => {
+    const start = html.indexOf(`>${title}</h2>`)
+    return start < 0 ? '' : html.slice(start, html.indexOf('</ul>', start))
+  }
+
+  it('General: "Goleadores" de mayor a menor, sin ceros ni invitados', async () => {
+    viewer.entryId = null
+    goles.byMatchday = anotados()
+    const lista = seccion(await render(), 'Goleadores')
+    expect([...lista.matchAll(/>Jugador (f\d)<\/a>/g)].map((m) => m[1])).toEqual(['f1', 'f2', 'f3'])
+    expect(lista.replaceAll('<!-- -->', '')).toContain('>3<span class="sr-only"> goles</span>')
+    expect(lista).not.toContain('Jugador f4')
+    goles.byMatchday = new Map()
+  })
+
+  it('Mías: el dato "Goles" con los tuyos; sin goles, nada', async () => {
+    viewer.entryId = 'f2'
+    goles.byMatchday = anotados()
+    expect(dato(await render('mias'), 'Goles')).toBe('2')
+    viewer.entryId = 'f4'
+    expect(dato(await render('mias'), 'Goles')).toBeUndefined()
+    goles.byMatchday = new Map()
+    viewer.entryId = 'f2'
+    expect(dato(await render('mias'), 'Goles')).toBeUndefined()
+  })
+
+  it('en básquet: "Más puntos" y "Puntos anotados"', async () => {
+    deporte.kind = 'BASQUET'
+    goles.byMatchday = anotados()
+    viewer.entryId = 'f2'
+    expect(await render()).toContain('>Más puntos</h2>')
+    expect(dato(await render('mias'), 'Puntos anotados')).toBe('2')
+    goles.byMatchday = new Map()
+    deporte.kind = 'FUTBOL'
+  })
+
+  it('sin goles anotados no hay sección', async () => {
+    viewer.entryId = null
+    expect(await render()).not.toContain('Goleadores')
   })
 })

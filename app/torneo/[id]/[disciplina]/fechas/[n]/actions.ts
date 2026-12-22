@@ -26,6 +26,7 @@ import {
   removeLooseGuestSeat,
   removeTeamGuest,
   reopenMatchday,
+  savePlayerGoals,
   saveResult,
   saveScore,
   saveTeamScore,
@@ -296,6 +297,18 @@ export async function saveTheTeamScore(
 ): Promise<WriteResult> {
   return onMatchday(seasonId, matchdayNumber, async (supabase) => {
     await saveTeamScore(supabase, matchdayId, score)
+  })
+}
+
+/** Los goles por jugador de una fecha por equipos (odd/tasks/goles-por-jugador.md): todos juntos, reemplazan. */
+export async function saveThePlayerGoals(
+  seasonId: string,
+  matchdayNumber: number,
+  matchdayId: string,
+  goals: Record<string, number>,
+): Promise<WriteResult> {
+  return onMatchday(seasonId, matchdayNumber, async (supabase) => {
+    await savePlayerGoals(supabase, matchdayId, new Map(Object.entries(goals)))
   })
 }
 

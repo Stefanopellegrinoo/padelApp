@@ -22,6 +22,7 @@ import {
   resolveDisciplineBySlug,
   pair,
   sameSide,
+  scoreCount,
   sideWords,
   snapshotForMatchday,
   sportLabel,
@@ -40,6 +41,7 @@ import {
   disciplineOf,
   entriesOf,
   matchdayDetail,
+  matchdayPlayerGoalsOf,
   matchdayScoresOf,
   matchdayTeamScoreOf,
   matchdayTeamsOf,
@@ -72,7 +74,7 @@ import {
 import { CierreFecha, Rayitas, type ParteVM } from './carga'
 import { marcadorDeTarjeta } from './carga-state'
 import { ArmadoPinos, CargaDePinos, TablaDePinos } from './pinos'
-import { ArmadoEquipos, Equipos, ResultadoEquipos } from './equipos'
+import { ArmadoEquipos, Equipos, GolesPorJugador, ResultadoEquipos } from './equipos'
 import type { EquiposVM } from './equipos-state'
 import { teamsResult } from '../campeon-de-la-fecha'
 import type { ConvocatoriaProps } from './convocatoria'
@@ -421,9 +423,10 @@ export default async function FechaDetailPage({ params }: PageProps) {
 
   if (isTeams && matchday.status !== 'DRAFT') {
     const status = matchday.status
-    const [teams, score, frozen] = await Promise.all([
+    const [teams, score, goals, frozen] = await Promise.all([
       matchdayTeamsOf(supabase, matchday.id),
       matchdayTeamScoreOf(supabase, matchday.id),
+      matchdayPlayerGoalsOf(supabase, matchday.id),
       // Lo que la fecha repartió, congelado: los del equipo que perdió con 0 no tienen fila.
       status === 'CLOSED' ? frozenPointsOf(supabase, matchday.id) : Promise.resolve(new Map<string, FrozenAward>()),
     ])
@@ -431,10 +434,17 @@ export default async function FechaDetailPage({ params }: PageProps) {
     const canLoad = (header.isAdmin || header.playersCanScore) && status === 'OPEN'
     const base = disciplineOf(header, matchday.disciplineId).config
     const resultado = score === null ? null : teamsResult(score)
-    const equipos = equiposOf(
+    const unit = unitOf(discipline.kind, base.matchFormat)
+    const sinGoles = equiposOf(
       teams,
       status === 'CLOSED' ? (entryId) => `${frozen.get(entryId)?.points ?? 0} pts` : undefined,
     )
+    const conGoles = (team: EquiposVM['A']) =>
+      team.map((miembro) => {
+        const count = goals.get(miembro.entryId)
+        return count === undefined ? miembro : { ...miembro, goles: scoreCount(count, unit) }
+      })
+    const equipos = { A: conGoles(sinGoles.A), B: conGoles(sinGoles.B) }
 
     body = (
       <div className="flex flex-col gap-7">
@@ -454,9 +464,21 @@ export default async function FechaDetailPage({ params }: PageProps) {
               matchdayId={matchday.id}
               matchdayNumber={matchday.number}
               score={score}
-              unit={unitOf(discipline.kind, base.matchFormat)}
+              unit={unit}
             />
           </section>
+        )}
+
+        {canLoad && score !== null && (
+          <GolesPorJugador
+            seasonId={seasonId}
+            matchdayId={matchday.id}
+            matchdayNumber={matchday.number}
+            equipos={equipos}
+            score={score}
+            unit={unit}
+            saved={Object.fromEntries(goals)}
+          />
         )}
 
         <section className="flex flex-col gap-3">
@@ -477,7 +499,7 @@ export default async function FechaDetailPage({ params }: PageProps) {
               disciplina,
               matchdayNumber: matchday.number,
               format: base.matchFormat,
-              unit: unitOf(discipline.kind, base.matchFormat),
+              unit,
             }}
             status={status}
             remaining={score === null ? 1 : 0}

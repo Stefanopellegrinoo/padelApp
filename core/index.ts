@@ -138,6 +138,7 @@ export {
   splitTeams,
   computeTeamAwards,
   teamTallies,
+  withPlayedLosses,
   teamPointsOf,
   teamPointsErrors,
   teamGoalsError,

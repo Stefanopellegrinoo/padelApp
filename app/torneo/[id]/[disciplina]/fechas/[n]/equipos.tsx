@@ -289,11 +289,14 @@ export function ResultadoEquipos({
   matchdayId,
   matchdayNumber,
   score,
+  unit,
 }: {
   seasonId: string
   matchdayId: string
   matchdayNumber: number
   score: { A: number; B: number } | null
+  /** Lo que se cuenta en este deporte (`unitOf`): goles en fútbol, puntos en básquet. */
+  unit: string
 }) {
   const [values, setValues] = useState({ A: score === null ? '' : String(score.A), B: score === null ? '' : String(score.B) })
   const [estado, setEstado] = useState<Estado>({ kind: 'idle' })
@@ -329,7 +332,7 @@ export function ResultadoEquipos({
               maxLength={3}
               value={values[team]}
               placeholder="—"
-              aria-label={`Goles del equipo ${team}`}
+              aria-label={`${unit.charAt(0).toUpperCase()}${unit.slice(1)} del equipo ${team}`}
               onChange={(event) => {
                 setValues({ ...values, [team]: event.target.value })
                 setEstado({ kind: 'idle' })

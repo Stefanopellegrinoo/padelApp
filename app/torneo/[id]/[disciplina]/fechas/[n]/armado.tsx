@@ -825,7 +825,7 @@ export function Asiento({ seat, onTick }: { seat: SeatVM; onTick: () => void }) 
         {/* ponytail: `attendances` no guarda quién escribió la fila, así que
             "avisó" es todo ausente. Si algún día importa distinguir al que
             avisó del que sacó el admin, es una columna nueva. */}
-        {!seat.playing && <span className={NOTA}>Avisó que no va</span>}
+        {!seat.playing && <span className={NOTA}>{seat.unanswered ? 'Todavía no se anotó' : 'Avisó que no va'}</span>}
       </span>
       <span
         className={`shrink-0 rounded-pill px-3 py-1.5 text-[14px] font-semibold ${

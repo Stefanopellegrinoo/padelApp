@@ -183,9 +183,9 @@ describe('abrir la fecha', () => {
 })
 
 describe('el resultado', () => {
-  async function resultado(score: { A: number; B: number } | null = null): Promise<void> {
+  async function resultado(score: { A: number; B: number } | null = null, unit = 'goles'): Promise<void> {
     await act(async () => {
-      root.render(createElement(ResultadoEquipos, { seasonId: 's1', matchdayId: 'm1', matchdayNumber: 3, score }))
+      root.render(createElement(ResultadoEquipos, { seasonId: 's1', matchdayId: 'm1', matchdayNumber: 3, score, unit }))
     })
   }
   const goles = (equipo: 'A' | 'B') => host.querySelector(`input[aria-label="Goles del equipo ${equipo}"]`) as HTMLInputElement
@@ -196,6 +196,13 @@ describe('el resultado', () => {
     expect(goles('B').value).toBe('2')
     expect(goles('A').getAttribute('inputmode')).toBe('numeric')
     expect(goles('A').className).toMatch(/text-\[(1[6-9]|[2-9]\d)px\]/)
+  })
+
+  it('en básquet los campos dicen puntos, no goles', async () => {
+    await resultado(null, 'puntos')
+    expect(host.querySelector('input[aria-label="Puntos del equipo A"]')).not.toBeNull()
+    expect(host.querySelector('input[aria-label="Puntos del equipo B"]')).not.toBeNull()
+    expect(goles('A')).toBeNull()
   })
 
   it('guardar manda los dos', async () => {

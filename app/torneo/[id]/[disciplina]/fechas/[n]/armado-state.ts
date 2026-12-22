@@ -25,6 +25,8 @@ export interface SeatVM {
   name: string
   /** Sin fila de asistencia es `true`: el default es venir, y `seedAttendances` hace que la base opine lo mismo. */
   playing: boolean
+  /** Por link, sin fila de asistencia: todavía no se anotó ni avisó que no va. */
+  unanswered?: boolean
   /** Es el asiento de quien mira: lleva la marca de "vos". */
   vos?: boolean
 }

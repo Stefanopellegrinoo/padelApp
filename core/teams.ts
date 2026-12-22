@@ -137,3 +137,23 @@ export function teamTallies(results: readonly TeamResult[], squad: readonly Entr
   }
   return [...tallies.values()]
 }
+
+/**
+ * Los premios de cada fecha con quien la jugó y no cobró: perder con 0 no deja
+ * fila guardada (`computeTeamAwards`), y sin ella la Tabla y el perfil leían
+ * esa fecha como una ausencia. No cambia el total de nadie. Los invitados
+ * quedan en la lista: `computeRanking` ya descarta a quien no es del plantel.
+ */
+export function withPlayedLosses(
+  awardsByMatchday: ReadonlyMap<number, Award[]>,
+  results: ReadonlyMap<number, TeamResult>,
+): Map<number, Award[]> {
+  const filled = new Map(awardsByMatchday)
+  for (const [number, { teams }] of results) {
+    const awards = filled.get(number) ?? []
+    const paid = new Set(awards.map((award) => award.entryId))
+    const unpaid = [...teams.A, ...teams.B].filter((entryId) => !paid.has(entryId))
+    filled.set(number, [...awards, ...unpaid.map((entryId) => ({ entryId, position: 2, points: 0, lines: [] }))])
+  }
+  return filled
+}

@@ -13,6 +13,7 @@ import {
   teamTallies,
   titleStreaks,
   unitOf,
+  withPlayedLosses,
   type Award,
   type EntryId,
   type MatchResult,
@@ -429,7 +430,7 @@ export default async function StatsPage({ params, searchParams }: PageProps) {
   const ranking = discipline.formatoDefault.kind === 'RANKING'
   // Fútbol y básquet (odd/tasks/equipos.md): sin partidos guardados; cada fecha es el partido de los dos equipos.
   const byTeams = discipline.formatoDefault.kind === 'TEAMS'
-  const [entries, history, awardsByMatchday, viewerEntryId, { fixedTeams }, scoresByMatchday, teamResults] = await Promise.all([
+  const [entries, history, paidAwards, viewerEntryId, { fixedTeams }, scoresByMatchday, teamResults] = await Promise.all([
     entriesOf(supabase, seasonId, discipline.id),
     closedHistoryAll(supabase, seasonId, discipline.id),
     awardsOf(supabase, seasonId, discipline.id),
@@ -438,6 +439,7 @@ export default async function StatsPage({ params, searchParams }: PageProps) {
     ranking ? closedScoresOf(supabase, discipline.id) : Promise.resolve(new Map<number, Map<EntryId, number>>()),
     byTeams ? closedTeamResultsOf(supabase, discipline.id) : Promise.resolve(new Map<number, TeamResult>()),
   ])
+  const awardsByMatchday = byTeams ? withPlayedLosses(paidAwards, teamResults) : paidAwards
   const { config } = discipline
   // Lo que se cuenta en un partido es del deporte (§8): games, goles, puntos.
   const unit = unitOf(discipline.kind, config.matchFormat)
@@ -628,38 +630,43 @@ export default async function StatsPage({ params, searchParams }: PageProps) {
           {/* Racha, en alza y en baja: quién, y el número. En alza y en baja
               son quién más se movió al cerrar la última fecha; si no se movió
               nadie —pasa, y más cuanto más avanzado el año— no hay fila en vez
-              de inventar un puesto. */}
-          <Seccion title="Destacados">
-            <ul>
-              <FilaDestacada
-                entryId={longestStreak.entryId}
-                label="Racha más larga"
-                gente={gente}
-                value={
-                  <span className="font-cond shrink-0 text-[34px] text-sport">
-                    {longestStreak.longest}
-                    <span className="sr-only"> fechas ganadas seguidas</span>
-                  </span>
-                }
-              />
-              {climber !== null && (
-                <FilaDestacada
-                  entryId={climber.entryId}
-                  label="En alza"
-                  gente={gente}
-                  value={<Movimiento movement={climber.movement ?? 0} />}
-                />
-              )}
-              {faller !== null && (
-                <FilaDestacada
-                  entryId={faller.entryId}
-                  label="En baja"
-                  gente={gente}
-                  value={<Movimiento movement={faller.movement ?? 0} />}
-                />
-              )}
-            </ul>
-          </Seccion>
+              de inventar un puesto. Por equipos no hay racha: un empate también
+              paga el 1° del día y se contaría como fecha ganada. */}
+          {(!byTeams || climber !== null || faller !== null) && (
+            <Seccion title="Destacados">
+              <ul>
+                {!byTeams && (
+                  <FilaDestacada
+                    entryId={longestStreak.entryId}
+                    label="Racha más larga"
+                    gente={gente}
+                    value={
+                      <span className="font-cond shrink-0 text-[34px] text-sport">
+                        {longestStreak.longest}
+                        <span className="sr-only"> fechas ganadas seguidas</span>
+                      </span>
+                    }
+                  />
+                )}
+                {climber !== null && (
+                  <FilaDestacada
+                    entryId={climber.entryId}
+                    label="En alza"
+                    gente={gente}
+                    value={<Movimiento movement={climber.movement ?? 0} />}
+                  />
+                )}
+                {faller !== null && (
+                  <FilaDestacada
+                    entryId={faller.entryId}
+                    label="En baja"
+                    gente={gente}
+                    value={<Movimiento movement={faller.movement ?? 0} />}
+                  />
+                )}
+              </ul>
+            </Seccion>
+          )}
 
           {!ranking && <Barras title="% de partidos ganados" rows={winPctRows} gente={gente} />}
           <Barras title="Presentismo" rows={presentismoRows} gente={gente} />

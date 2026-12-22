@@ -342,4 +342,10 @@ describe('Asiento: tu fila de "Quién viene"', () => {
     expect(noViene).toContain('No viene')
     expect(noViene).toContain('Avisó que no va')
   })
+
+  it('por link, quien no contestó no "avisó" nada', () => {
+    const html = asiento({ entryId: 'e1', name: 'Ana', playing: false, unanswered: true })
+    expect(html).toContain('Todavía no se anotó')
+    expect(html).not.toContain('Avisó que no va')
+  })
 })

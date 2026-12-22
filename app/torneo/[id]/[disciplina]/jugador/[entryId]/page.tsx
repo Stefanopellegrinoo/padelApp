@@ -14,6 +14,7 @@ import {
   teamTallies,
   titleStreaks,
   unitOf,
+  withPlayedLosses,
   type Award,
   type EntryId,
   type RivalRecord,
@@ -287,7 +288,7 @@ export default async function JugadorPage({ params, searchParams }: PageProps) {
   const byPins = discipline.formatoDefault.kind === 'RANKING'
   // Fútbol y básquet (odd/tasks/equipos.md): sin partidos guardados; el récord sale del resultado de su equipo.
   const byTeams = discipline.formatoDefault.kind === 'TEAMS'
-  const [squad, entries, history, awardsByMatchday, viewerEntryId, scoresByMatchday, teamResults] = await Promise.all([
+  const [squad, entries, history, paidAwards, viewerEntryId, scoresByMatchday, teamResults] = await Promise.all([
     seasonSquadMembersOf(supabase, seasonId),
     entriesOf(supabase, seasonId, discipline.id),
     closedHistoryAll(supabase, seasonId, discipline.id),
@@ -346,6 +347,7 @@ export default async function JugadorPage({ params, searchParams }: PageProps) {
     )
   }
 
+  const awardsByMatchday = byTeams ? withPlayedLosses(paidAwards, teamResults) : paidAwards
   const { config } = discipline
   const activeMatchdayNumber = Math.min(history.length + 1, config.regularMatchdays)
   const snapshot = snapshotForMatchday(activeMatchdayNumber, seedOrder, awardsByMatchday, config)

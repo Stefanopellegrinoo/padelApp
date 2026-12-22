@@ -112,4 +112,8 @@ describe('el perfil de fútbol cuenta los partidos de su equipo', () => {
     expect(html).not.toContain('Cara a cara')
     expect(html).toContain('Puntos por fecha')
   })
+
+  it('perder con 0 es un 0 en "Puntos por fecha"; sólo faltar es "no jugó"', async () => {
+    expect(await render('f3')).toContain('Puntos por fecha: fecha 1, 0; fecha 2, 1; fecha 3, no jugó')
+  })
 })

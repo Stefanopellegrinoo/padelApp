@@ -118,4 +118,14 @@ describe('Stats de fútbol cuenta los partidos de los equipos', () => {
     expect(dato(html, 'Efectividad')).toBe('67%')
     expect(dato(html, 'Dif. goles')).toBe('+3')
   })
+
+  it('Mías: perder con 0 es un 0 en tus puntos por fecha, no una ausencia', async () => {
+    viewer.entryId = 'f3'
+    expect(await render('mias')).toContain('Puntos por fecha: fecha 1, 0; fecha 2, 1; fecha 3, no jugó')
+  })
+
+  it('General: sin "Racha más larga", que contaría un empate como fecha ganada', async () => {
+    viewer.entryId = null
+    expect(await render()).not.toContain('Racha más larga')
+  })
 })

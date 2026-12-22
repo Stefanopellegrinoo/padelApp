@@ -241,6 +241,7 @@ export default async function FechaDetailPage({ params }: PageProps) {
         name: entry.displayName,
         playing:
           signupCap !== null ? attendances.get(entry.id) === 'PLAYING' : attendances.get(entry.id) !== 'ABSENT',
+        unanswered: signupCap !== null && !attendances.has(entry.id),
         vos: entry.id === me,
       }))
 
@@ -448,7 +449,13 @@ export default async function FechaDetailPage({ params }: PageProps) {
         {canLoad && (
           <section className="flex flex-col gap-2.5">
             <h2 className="font-titulo text-[20px]">Resultado</h2>
-            <ResultadoEquipos seasonId={seasonId} matchdayId={matchday.id} matchdayNumber={matchday.number} score={score} />
+            <ResultadoEquipos
+              seasonId={seasonId}
+              matchdayId={matchday.id}
+              matchdayNumber={matchday.number}
+              score={score}
+              unit={unitOf(discipline.kind, base.matchFormat)}
+            />
           </section>
         )}
 

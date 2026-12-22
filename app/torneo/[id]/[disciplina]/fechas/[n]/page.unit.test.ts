@@ -1661,6 +1661,25 @@ describe('una fecha por equipos (odd/tasks/equipos.md)', () => {
       expect(html).toContain('4 de 10')
       expect(html.indexOf('Anotados')).toBeLessThan(html.indexOf('Quién viene'))
     })
+
+    it('por link: "Avisó que no va" es sólo de quien se bajó; el resto todavía no se anotó', async () => {
+      fecha('DRAFT')
+      escena.signupCap = 10
+      const quien = [...cuatro().keys()][0]!
+      escena.attendances = new Map([[quien, 'ABSENT']])
+      const html = await render()
+      expect(html.split('Avisó que no va')).toHaveLength(2)
+      expect(html).toContain('Todavía no se anotó')
+    })
+
+    it('a mano, quien no viene sigue diciendo "Avisó que no va"', async () => {
+      fecha('DRAFT')
+      const quien = [...cuatro().keys()][0]!
+      escena.attendances = new Map([[quien, 'ABSENT']])
+      const html = await render()
+      expect(html).toContain('Avisó que no va')
+      expect(html).not.toContain('Todavía no se anotó')
+    })
   })
 
   describe('en armado, un jugador', () => {

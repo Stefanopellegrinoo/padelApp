@@ -7,6 +7,7 @@ import {
   teamPointsErrors,
   teamPointsOf,
   teamTallies,
+  withPlayedLosses,
 } from './teams'
 import { defaultConfig } from './config'
 
@@ -132,5 +133,23 @@ describe('teamTallies: el récord de cada jugador con los resultados de su equip
     const tallies = teamTallies(results, ['a', 'b', 'c', 'd', 'e'])
     expect(tallies.map((t) => t.entryId)).toEqual(['a', 'b', 'c', 'd', 'e'])
     expect(tallies.find((t) => t.entryId === 'e')).toMatchObject({ matchesPlayed: 0, matchdaysPlayed: 0 })
+  })
+})
+
+describe('withPlayedLosses: perder con 0 es haber jugado', () => {
+  const win = { entryId: 'a', position: 1, points: 3, lines: [{ reason: 'Ganó su equipo', points: 3 }] }
+  const results = new Map([[1, { teams: { A: ['a'], B: ['b'] }, score: { A: 5, B: 3 } }]])
+
+  it('quien jugó y no tiene premio suma una fila en 0, sin ser 1° del día; la del ganador no cambia', () => {
+    expect(withPlayedLosses(new Map([[1, [win]]]), results).get(1)).toEqual([
+      win,
+      { entryId: 'b', position: 2, points: 0, lines: [] },
+    ])
+  })
+
+  it('una fecha donde nadie cobró también cuenta, y no toca el mapa que recibe', () => {
+    const awards = new Map()
+    expect(withPlayedLosses(awards, results).get(1)?.map((award) => award.entryId)).toEqual(['a', 'b'])
+    expect(awards.size).toBe(0)
   })
 })

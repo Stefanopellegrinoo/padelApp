@@ -1,8 +1,8 @@
 import { notFound } from 'next/navigation'
-import { resolveDisciplineBySlug } from '@/core'
+import { resolveDisciplineBySlug, withPlayedLosses } from '@/core'
 import { disciplineConfig } from '@/db/discipline'
 import { teamsOf } from '@/db/discipline-teams'
-import { entriesOf, myEntryId, seasonAwardsOf, seasonHeader, seasonMatchdaysOf } from '@/db/read'
+import { closedTeamResultsOf, entriesOf, myEntryId, seasonAwardsOf, seasonHeader, seasonMatchdaysOf } from '@/db/read'
 import { serverClient } from '@/db/server'
 import { TablaView } from '../tabla-view'
 
@@ -30,18 +30,21 @@ export default async function DisciplinaTablaPage({ params }: PageProps) {
   const discipline = resolveDisciplineBySlug(header.disciplines, disciplina)
   if (discipline === undefined) notFound()
 
-  const [entries, awardsByDiscipline, { fixedTeams }, mine] = await Promise.all([
+  const [entries, awardsByDiscipline, { fixedTeams }, mine, teamResults] = await Promise.all([
     entriesOf(supabase, seasonId, discipline.id),
     seasonAwardsOf(supabase, seasonMatchdays),
     // `fixedTeams` no viaja en `DisciplineHeader`: se pide con `disciplineConfig`.
     disciplineConfig(supabase, discipline.id),
     // Tu fila y tu puesto en amarillo.
     myEntryId(supabase, seasonId),
+    discipline.formatoDefault.kind === 'TEAMS' ? closedTeamResultsOf(supabase, discipline.id) : null,
   ])
   // Con parejas fijas la tabla va por pareja; `[]` deja la de siempre, por persona.
   const teams = fixedTeams
     ? (await teamsOf(supabase, discipline.id)).map((team) => ({ a: team.entryA, b: team.entryB }))
     : []
+
+  const awards = awardsByDiscipline.get(discipline.id) ?? new Map()
 
   return (
     <TablaView
@@ -50,7 +53,7 @@ export default async function DisciplinaTablaPage({ params }: PageProps) {
       disciplina={disciplina}
       entries={entries}
       matchdays={seasonMatchdays.filter((matchday) => matchday.disciplineId === discipline.id)}
-      awardsByMatchday={awardsByDiscipline.get(discipline.id) ?? new Map()}
+      awardsByMatchday={teamResults === null ? awards : withPlayedLosses(awards, teamResults)}
       teams={teams}
       fixedTeams={fixedTeams}
       myEntryId={mine}

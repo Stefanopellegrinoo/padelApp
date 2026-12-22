@@ -28,7 +28,7 @@ En una fecha de fútbol o básquet se puede anotar, opcional, cuántos goles (o 
 
 - [x] T1 · S1-S4 · worker · Base y dominio: tabla, RLS, guardado atómico con el tope, guarda al bajar el resultado, tipos, funciones de `core/` y `db/` y tests de base. Riesgo: item 2 (RLS y funciones `security definer`) e item 4 (concurrencia). Commit: 5850261
 - [x] T2 · S1-S4 · worker · Pantallas: carga en la fecha, goles junto al nombre, Stats, Mías y página del jugador, y documentación. Commit: 8d1e6fa
-- [ ] T3 · S1-S4 · verify · Verificación independiente con recorrida en el navegador. Commit:
+- [x] T3 · S1-S4 · verify · Verificación independiente con recorrida en el navegador. Commit: 8feebd7
 
 ## Log
 
@@ -38,3 +38,4 @@ En una fecha de fútbol o básquet se puede anotar, opcional, cuántos goles (o 
 - L4. T1 (gentle-ai-worker): migraciones 0137 (tabla y RLS), 0138 (el tope, con triggers diferidos y un candado por fecha), 0139 (cambiar de equipo borra los goles de ese jugador; la única `security definer`) y 0140 (`save_player_goals`, invoker). `savePlayerGoals`, `matchdayPlayerGoalsOf`, `closedPlayerGoalsOf`, `goalTotals`, `scoreCount`. Typecheck limpio, `npm test` 2712/2712, `test:db` 907/907. Volver a armar los equipos borra todos los goles. Conocido y sin acción: `close_matchday` no toma el candado, así que un guardado simultáneo al cierre puede confirmar justo después; ni los premios ni el tope cambian.
 - L5. T2 (gentle-ai-worker y ajustes del padre): `GolesPorJugador` en la fecha en juego, goles bajo el nombre, "Goleadores"/"Más puntos" en Stats, "Goles"/"Puntos anotados" en Mías y en el perfil. `Stepper` suma un `label` opcional que nombra − y +. Typecheck limpio, `npm test` 2742/2742. Básquet sin recorrer en el navegador todavía.
 - L6. T3 (gentle-ai-verify): 71 ataques a la base como usuarios reales, 27 pasos en el navegador (fútbol y básquet, 390 y 320 px) y pádel sin cambios. Permisos: ninguno pasó. Defectos, arreglados con test en rojo primero: (1) mudar una fila del resultado a otra fecha en juego dejaba goles sin resultado: 0138 mira las dos fechas; (2) con el resultado de un solo equipo se podía escribir derecho en la tabla: 0138 exige los dos; (3) el lector de pantalla decía "1 goles" en Goleadores; (4) la tarjeta aparecía con 0 a 0. Aceptado: escribir derecho en la tabla a la vez que `save_player_goals` puede dar un deadlock; Postgres corta a uno, el tope vale igual, y la app no escribe así. Repetidos los ataques: 69 de 71, los dos restantes son ese deadlock.
+- L7. Revisión nativa (riesgo y confiabilidad) de main..8feebd7: aprobada, con una observación, corregida: tocar un número mientras se guardaba decía "Guardado" sin haberlo mandado.

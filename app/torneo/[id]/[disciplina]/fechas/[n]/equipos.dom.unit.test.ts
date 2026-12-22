@@ -362,6 +362,22 @@ describe('quién hizo los goles', () => {
     expect(valor('Jugador a')).toBe('2')
   })
 
+  it('lo tocado mientras se guarda queda sin guardar, y no dice "Guardado"', async () => {
+    let terminar = (_: WriteResult) => {}
+    acciones.saveThePlayerGoals.mockReturnValueOnce(new Promise<WriteResult>((resolve) => { terminar = resolve }))
+    await tarjeta()
+    await tocar(paso('Jugador a', '+'))
+    await tocar(boton('Guardar goles'))
+    await tocar(paso('Jugador b', '+'))
+    await act(async () => terminar({ ok: true }))
+    await tarjeta({ saved: { a: 1 } })
+    expect(valor('Jugador b')).toBe('1')
+    expect(host.textContent).not.toContain('Guardado')
+    await tocar(boton('Guardar goles'))
+    expect(acciones.saveThePlayerGoals).toHaveBeenLastCalledWith('s1', 3, 'm1', { a: 1, b: 1 })
+    expect(host.textContent).toContain('Guardado')
+  })
+
   it('el rechazo de la base queda a la vista, tal cual, y no sobrevive a otro resultado', async () => {
     acciones.saveThePlayerGoals.mockResolvedValueOnce({ ok: false, error: 'Sólo se anota con una fecha por equipos en juego.' })
     await tarjeta()

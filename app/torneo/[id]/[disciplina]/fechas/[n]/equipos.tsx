@@ -517,7 +517,7 @@ export function GolesPorJugador({
         {`Guardar ${unit}`}
       </button>
       <p aria-live="polite" className="text-center text-[14px] font-semibold text-muted">
-        {pending ? 'Guardando…' : estado.kind === 'saved' ? 'Guardado' : ''}
+        {pending ? 'Guardando…' : estado.kind === 'saved' && Object.keys(draft).length === 0 ? 'Guardado' : ''}
       </p>
       {estado.kind === 'error' && errorFor === resultado && (
         <p role="alert" className={ALERTA}>

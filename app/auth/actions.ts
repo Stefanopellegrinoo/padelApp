@@ -8,6 +8,7 @@ import { mySeasons } from '@/db/read'
 import { serverClient } from '@/db/server'
 import { myUsername, normalizeUsername, usernameAvailable } from '@/db/usuario'
 import { afterLogin } from './next-path'
+import { recoveryEmail } from './recovery'
 import { emailError, newPasswordError, signInError, signUpError, signUpUsernameError } from './validate'
 
 export interface FormState {
@@ -162,17 +163,14 @@ export async function setNewPassword(_state: FormState, form: FormData): Promise
   if (invalid !== null) return { error: invalid }
 
   const supabase = await serverClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-  if (user === null) return { error: 'El link venció. Pedí uno nuevo.' }
+  if ((await recoveryEmail(supabase)) === null) return { error: 'El link venció. Pedí uno nuevo.' }
 
   const { error } = await supabase.auth.updateUser({ password })
   if (error?.code === 'same_password') return { error: 'Tiene que ser distinta de la que tenías.' }
   if (error?.code === 'weak_password') return { error: 'Esa contraseña es muy fácil. Probá con una más larga, o con letras y números.' }
   if (error !== null) return { error: 'No pudimos guardar la contraseña. Probá de nuevo.' }
 
-  redirect(afterLogin(null))
+  redirect(await loginDestination(supabase, ''))
 }
 
 export async function signOut(): Promise<void> {

@@ -19,6 +19,7 @@ describe('safeNextPath', () => {
   // `https://host`, así que sin esta guarda el login es un redirector abierto.
   it('rechaza el protocol-relative, que parece una ruta', () => {
     expect(safeNextPath('//el-atacante.com/robo')).toBe('/')
+    expect(safeNextPath('//padel.invalid/x')).toBe('/')
   })
 
   // El mismo truco con barra invertida: el navegador normaliza `\` a `/`, así
@@ -47,18 +48,13 @@ describe('safeNextPath', () => {
     expect(safeNextPath('/torneo/abc?x=1#y')).toBe('/torneo/abc?x=1#y')
   })
 
-  // El backslash abre la misma puerta: el navegador normaliza `\` a `/`, así que
-  // `/\evil.com` se resuelve como `//evil.com` (protocol-relative) y el login
-  // vuelve a ser un redirector abierto.
-  it('rechaza el backslash, que el browser normaliza a slash', () => {
-    expect(safeNextPath('/\\evil.com')).toBe('/')
-  })
-
   // El parser de URL del navegador borra tabs y saltos de línea antes de
   // resolver: `/<TAB>/evil.com` termina siendo `//evil.com`.
   it('rechaza el tab o salto de línea que el browser borra', () => {
     expect(safeNextPath('/\t/evil.com')).toBe('/')
     expect(safeNextPath('/\n/evil.com')).toBe('/')
+    // Tampoco en una ruta propia: rompe el header del redirect.
+    expect(safeNextPath('/torneos\r\nfoo')).toBe('/')
   })
 
   it('rechaza lo que no es un string', () => {

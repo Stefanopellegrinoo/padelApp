@@ -349,7 +349,8 @@ invitación sin cuenta y entra con Google vuelve a la invitación.
   `resetPasswordForEmail`.
 - El link abre `/auth/confirm`, que muestra un botón. El token se usa recién al
   tocarlo, para que un escáner de correo que abre el link antes no lo venza.
-- La clave nueva se elige en `/login/nueva-clave`.
+- La clave nueva se elige en `/login/nueva-clave`, sólo en los 15 minutos
+  después de tocar el link: tener la sesión abierta no alcanza.
 
 **Configurar a–d ANTES de mergear el código.** Si la pantalla sale sin el SMTP:
 - el mail no le llega a nadie fuera del equipo de Supabase, así que la pantalla
@@ -379,6 +380,8 @@ Gmail permite unos 500 mails por día, que sobra.
 | Port | `587` |
 | Username | el Gmail, completo |
 | Password | la contraseña de aplicación, sin espacios |
+
+El intervalo mínimo entre mails queda como viene. Al final, *Save*.
 
 **El remitente tiene que ser el mismo Gmail**: si no, Gmail lo reescribe o lo
 rechaza.

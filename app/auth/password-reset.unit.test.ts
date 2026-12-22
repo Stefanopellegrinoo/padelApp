@@ -10,11 +10,23 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const auth = {
   resetPasswordForEmail: vi.fn(),
   verifyOtp: vi.fn(),
-  getUser: vi.fn(),
+  getClaims: vi.fn(),
   updateUser: vi.fn(),
 }
 
 vi.mock('@/db/server', () => ({ serverClient: async () => ({ auth }) }))
+
+const myUsername = vi.fn()
+vi.mock('@/db/usuario', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/db/usuario')>()),
+  myUsername: () => myUsername(),
+}))
+
+/** Lo que firma Supabase: cómo se entró (`amr`) y hace cuántos segundos. */
+const session = (method: string, secondsAgo = 5) => ({
+  data: { claims: { email: 'ana@mail.com', amr: [{ method, timestamp: Math.floor(Date.now() / 1000) - secondsAgo }] } },
+  error: null,
+})
 
 const redirect = vi.fn((path: string) => {
   throw new Error(`NEXT_REDIRECT ${path}`)
@@ -31,6 +43,7 @@ function form(fields: Record<string, string>): FormData {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  myUsername.mockResolvedValue('ana')
 })
 
 describe('requestPasswordReset', () => {
@@ -95,7 +108,7 @@ describe('setNewPassword', () => {
   })
 
   it('sin la sesión del link no cambia nada y manda a pedir otro', async () => {
-    auth.getUser.mockResolvedValue({ data: { user: null }, error: null })
+    auth.getClaims.mockResolvedValue({ data: null, error: null })
 
     const state = await setNewPassword(initial, form({ password: 'nueva123' }))
 
@@ -103,8 +116,32 @@ describe('setNewPassword', () => {
     expect(auth.updateUser).not.toHaveBeenCalled()
   })
 
+  // Si no, con el celular desbloqueado de otro alcanzaba con abrir la pantalla.
+  it.each([
+    ['con contraseña', session('password')],
+    ['con Google', session('oauth')],
+    ['con el link, pero hace más de 15 minutos', session('otp', 16 * 60)],
+  ])('quien entró %s no cambia la clave por acá', async (_, claims) => {
+    auth.getClaims.mockResolvedValue(claims)
+
+    const state = await setNewPassword(initial, form({ password: 'nueva123' }))
+
+    expect(state).toEqual({ error: 'El link venció. Pedí uno nuevo.' })
+    expect(auth.updateUser).not.toHaveBeenCalled()
+  })
+
+  it('sin @usuario, primero lo elige', async () => {
+    auth.getClaims.mockResolvedValue(session('otp'))
+    auth.updateUser.mockResolvedValue({ data: {}, error: null })
+    myUsername.mockResolvedValue(null)
+
+    await expect(setNewPassword(initial, form({ password: 'nueva123' }))).rejects.toThrow(
+      'NEXT_REDIRECT /elegir-usuario?next=%2Ftorneos',
+    )
+  })
+
   it('avisa si la clave nueva es igual a la anterior', async () => {
-    auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } }, error: null })
+    auth.getClaims.mockResolvedValue(session('otp'))
     auth.updateUser.mockResolvedValue({ data: null, error: { code: 'same_password', message: 'same' } })
 
     const state = await setNewPassword(initial, form({ password: 'vieja123' }))
@@ -113,7 +150,7 @@ describe('setNewPassword', () => {
   })
 
   it('si prod exige una clave más fuerte, lo dice en vez de un error genérico', async () => {
-    auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } }, error: null })
+    auth.getClaims.mockResolvedValue(session('otp'))
     auth.updateUser.mockResolvedValue({ data: null, error: { code: 'weak_password', message: 'weak' } })
 
     const state = await setNewPassword(initial, form({ password: 'nueva123' }))
@@ -122,7 +159,7 @@ describe('setNewPassword', () => {
   })
 
   it('si Supabase falla por otra cosa, lo dice', async () => {
-    auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } }, error: null })
+    auth.getClaims.mockResolvedValue(session('otp'))
     auth.updateUser.mockResolvedValue({ data: null, error: { code: 'unexpected_failure', message: 'boom' } })
 
     const state = await setNewPassword(initial, form({ password: 'nueva123' }))
@@ -131,7 +168,7 @@ describe('setNewPassword', () => {
   })
 
   it('guarda la clave nueva y entra directo a Mis torneos', async () => {
-    auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } }, error: null })
+    auth.getClaims.mockResolvedValue(session('otp'))
     auth.updateUser.mockResolvedValue({ data: { user: { id: 'u1' } }, error: null })
 
     await expect(setNewPassword(initial, form({ password: 'nueva123' }))).rejects.toThrow('NEXT_REDIRECT /torneos')
